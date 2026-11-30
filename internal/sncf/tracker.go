@@ -169,7 +169,7 @@ func (tt *TrainTracker) RefreshData() {
 		}
 
 		// Calcul des coordonnées intermédiaires avec corridors ferroviaires (LGV / Lignes classiques)
-		curLat, curLon, bearing := interpolateRailPosition(origStation, destStation, progress)
+		curLat, curLon, bearing, waypoints := interpolateRailPosition(origStation, destStation, progress)
 
 		trainPos := TrainLivePosition{
 			TrainNumber:    trainNum,
@@ -194,6 +194,7 @@ func (tt *TrainTracker) RefreshData() {
 			StatusText:     statusText,
 			EstimatedSpeed: speedKmh,
 			LastUpdate:     now.Format("15:04:05"),
+			Waypoints:      waypoints,
 		}
 
 		liveList = append(liveList, trainPos)
@@ -335,10 +336,10 @@ func (tt *TrainTracker) GetNetworkStats() NetworkStats {
 }
 
 // interpolateRailPosition calcule les coordonnées le long de la ligne ferroviaire
-func interpolateRailPosition(orig, dest Station, progress float64) (lat, lon, bearing float64) {
+func interpolateRailPosition(orig, dest Station, progress float64) (lat, lon, bearing float64, waypoints [][2]float64) {
 	// Principaux nœuds et embranchements du réseau ferré national français (LGV et lignes maîtresses)
 	// pour courber de façon réaliste la trajectoire selon les corridors ferroviaires réels
-	waypoints := findRailCorridorWaypoints(orig, dest)
+	waypoints = findRailCorridorWaypoints(orig, dest)
 
 	if len(waypoints) == 0 {
 		// Interpolation directe entre origine et destination
@@ -371,7 +372,7 @@ func interpolateRailPosition(orig, dest Station, progress float64) (lat, lon, be
 	}
 
 	if totalDist == 0 {
-		return orig.Lat, orig.Lon, 0
+		return orig.Lat, orig.Lon, 0, waypoints
 	}
 
 	targetDist := progress * totalDist
@@ -392,7 +393,7 @@ func interpolateRailPosition(orig, dest Station, progress float64) (lat, lon, be
 	}
 
 	last := allPoints[len(allPoints)-1]
-	return last[0], last[1], 0
+	return last[0], last[1], 0, waypoints
 }
 
 // railNode représente un nœud ferroviaire vérifié du réseau ferré français (coordonnées gares SNCF)
@@ -568,6 +569,8 @@ var (
 		"le_havre":  {49.49300, 0.12568},
 		"evreux":    {49.01875, 1.14963},
 		"bernay":    {49.08710, 0.59563},
+		"serquigny": {49.10950, 0.71200},
+		"elbeuf":    {49.28850, 1.01100},
 		"lisieux":   {49.13830, 0.23114},
 		"caen":      {49.17640, -0.34750},
 		"bayeux":    {49.26984, -0.69806},
@@ -702,9 +705,10 @@ func initRailGraph() {
 		addLGVLink("lille", "calais_frethun")
 		addLink("calais_frethun", "calais")
 
-		// 8. Axe Paris - Normandie
+		// 8. Axe Paris - Normandie & Transversale Normandie
 		addChain("paris_saint_lazare", "mantes", "vernon", "rouen", "yvetot", "le_havre")
-		addChain("mantes", "evreux", "bernay", "lisieux", "caen", "bayeux", "carentan", "cherbourg")
+		addChain("mantes", "evreux", "bernay", "serquigny", "lisieux", "caen", "bayeux", "carentan", "cherbourg")
+		addChain("lisieux", "serquigny", "elbeuf", "rouen")
 
 		// 9. Axe Paris - Clermont-Ferrand / Nevers & Cévennes
 		addChain("paris_bercy", "montargis", "gien", "nevers", "moulins", "saint_germain_fosses", "vichy", "riom", "clermont_ferrand")
@@ -861,7 +865,7 @@ func identifyRailNode(s Station) string {
 		"grenoble", "chambery", "annecy",
 		"creil", "longueau", "amiens", "abbeville", "etaples", "boulogne",
 		"arras", "douai", "lille", "lens", "bethune", "hazebrouck", "dunkerque", "valenciennes",
-		"mantes", "vernon", "rouen", "yvetot", "evreux", "bernay", "lisieux", "caen", "bayeux", "carentan", "cherbourg",
+		"mantes", "vernon", "rouen", "yvetot", "evreux", "bernay", "serquigny", "elbeuf", "lisieux", "caen", "bayeux", "carentan", "cherbourg",
 		"montereau", "sens", "montargis", "gien", "nevers", "moulins", "roanne", "vichy", "riom", "brioude", "ales",
 	}
 	for _, key := range singleWordNodes {
@@ -873,10 +877,28 @@ func identifyRailNode(s Station) string {
 		}
 	}
 
-	return ""
+	// 4. Si aucun mot-clé spécifique, accrochage géographique au nœud ferroviaire de ligne le plus proche
+	return findNearestRailNode(s)
 }
 
-// shortestRailPath calcule le chemin ferroviaire le plus court (Dijkstra) entre deux nœuds du graphe
+// findNearestRailNode projette géographiquement n'importe quelle gare vers le nœud ferroviaire le plus proche
+func findNearestRailNode(s Station) string {
+	if s.Lat == 0 && s.Lon == 0 {
+		return ""
+	}
+	bestNode := ""
+	minDist := 85.0 // Rayon de 85 km pour raccrocher les gares de ligne régionale (TER, etc.)
+	for key, node := range railNodes {
+		d := haversineDistance(s.Lat, s.Lon, node.lat, node.lon)
+		if d < minDist {
+			minDist = d
+			bestNode = key
+		}
+	}
+	return bestNode
+}
+
+// shortestRailPath calcule la suite complète ordonnée de nœuds ferroviaires (Dijkstra) entre deux gares
 func shortestRailPath(start, goal string) []string {
 	initRailGraph()
 	if start == "" || goal == "" || start == goal {
@@ -931,48 +953,56 @@ func shortestRailPath(start, goal string) []string {
 	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
 		path[i], path[j] = path[j], path[i]
 	}
-	if len(path) <= 2 {
+	if len(path) < 2 || path[0] != start || path[len(path)-1] != goal {
 		return nil
 	}
-	return path[1 : len(path)-1]
+	return path
 }
 
 // findRailCorridorWaypoints identifie les points de passage ferroviaires réels le long des axes majeurs de France
 func findRailCorridorWaypoints(orig, dest Station) [][2]float64 {
 	origNode := identifyRailNode(orig)
 	destNode := identifyRailNode(dest)
-	if origNode == "" || destNode == "" || origNode == destNode {
+	if origNode == "" || destNode == "" {
 		return nil
 	}
 
-	midNodes := shortestRailPath(origNode, destNode)
-	if len(midNodes) == 0 {
-		return nil
+	var fullPath []string
+	if origNode == destNode {
+		fullPath = []string{origNode}
+	} else {
+		fullPath = shortestRailPath(origNode, destNode)
+		if len(fullPath) == 0 {
+			fullPath = []string{origNode, destNode}
+		}
 	}
 
 	// Extension avec les géométries vectorielles réelles de SNCF Réseau le long de chaque segment
-	waypoints := make([][2]float64, 0, len(midNodes)*4)
-	for i := 0; i < len(midNodes); i++ {
-		key := midNodes[i]
+	waypoints := make([][2]float64, 0, len(fullPath)*8)
+
+	for i := 0; i < len(fullPath); i++ {
+		key := fullPath[i]
 		node, ok := railNodes[key]
-		if !ok {
-			continue
+		if ok {
+			// N'ajouter le nœud que s'il est distinct de l'origine et de la destination
+			if haversineDistance(orig.Lat, orig.Lon, node.lat, node.lon) >= 2.5 &&
+				haversineDistance(dest.Lat, dest.Lon, node.lat, node.lon) >= 2.5 {
+				if len(waypoints) == 0 || haversineDistance(waypoints[len(waypoints)-1][0], waypoints[len(waypoints)-1][1], node.lat, node.lon) >= 1.5 {
+					waypoints = append(waypoints, [2]float64{node.lat, node.lon})
+				}
+			}
 		}
 
-		// Injecter le nœud principal s'il n'est pas trop proche de l'origine/destination
-		if haversineDistance(orig.Lat, orig.Lon, node.lat, node.lon) >= 3.0 &&
-			haversineDistance(dest.Lat, dest.Lon, node.lat, node.lon) >= 3.0 {
-			waypoints = append(waypoints, [2]float64{node.lat, node.lon})
-		}
-
-		// Si un segment suit, injecter les courbes vectorielles SNCF Réseau haute fidélité
-		if i < len(midNodes)-1 {
-			nextKey := midNodes[i+1]
+		// Injecter les courbes vectorielles SNCF Réseau entre ce nœud et le nœud suivant
+		if i < len(fullPath)-1 {
+			nextKey := fullPath[i+1]
 			denseCurve := getDetailedRailGeometry(key, nextKey)
 			for _, pt := range denseCurve {
-				if haversineDistance(orig.Lat, orig.Lon, pt[0], pt[1]) >= 2.0 &&
-					haversineDistance(dest.Lat, dest.Lon, pt[0], pt[1]) >= 2.0 {
-					waypoints = append(waypoints, pt)
+				if haversineDistance(orig.Lat, orig.Lon, pt[0], pt[1]) >= 1.5 &&
+					haversineDistance(dest.Lat, dest.Lon, pt[0], pt[1]) >= 1.5 {
+					if len(waypoints) == 0 || haversineDistance(waypoints[len(waypoints)-1][0], waypoints[len(waypoints)-1][1], pt[0], pt[1]) >= 1.5 {
+						waypoints = append(waypoints, pt)
+					}
 				}
 			}
 		}
@@ -1052,15 +1082,123 @@ var detailedRailCurves = map[string][][2]float64{
 		{48.5620, 2.0120}, // Dourdan
 		{48.0920, 1.2540}, // Bifurcation de Courtalain
 	},
-	// LGV Atlantique : Vendôme TGV -> Saint-Pierre-des-Corps (Tours)
+	// LGV Atlantique : Vendôme TGV -> Tours / Saint-Pierre-des-Corps
+	"vendome_tgv_tours": {
+		{47.5120, 0.8120}, // Viaduc de Vouvray
+		{47.4120, 0.7410}, // Traversée de la Loire / Saint-Pierre-des-Corps
+	},
 	"vendome_tgv_saint_pierre_des_corps": {
 		{47.5120, 0.8120}, // Viaduc de Vouvray
 		{47.4120, 0.7410}, // Traversée de la Loire
 	},
-	// LGV Sud-Europe Atlantique : Saint-Pierre-des-Corps -> Poitiers
+	// LGV Sud-Europe Atlantique : Tours -> Poitiers
+	"tours_poitiers": {
+		{47.2140, 0.6540}, // Monts / Sainte-Maure
+		{46.8120, 0.5420}, // Châtellerault
+	},
 	"saint_pierre_des_corps_poitiers": {
 		{47.2140, 0.6540}, // Monts
 		{46.8120, 0.5420}, // Châtellerault
+	},
+	// Axe Vallée de la Loire : Paris Austerlitz -> Orléans -> Blois -> Tours -> Angers -> Nantes
+	"paris_austerlitz_orleans": {
+		{48.7120, 2.3750}, // Juvisy
+		{48.6250, 2.4410}, // Brétigny
+		{48.3540, 2.2120}, // Étampes
+	},
+	"orleans_blois": {
+		{47.8120, 1.6540}, // Meung-sur-Loire
+		{47.7410, 1.5420}, // Beaugency
+	},
+	"blois_tours": {
+		{47.5120, 1.1850}, // Onzain
+		{47.4120, 0.9850}, // Amboise
+	},
+	"tours_angers": {
+		{47.2850, 0.2850}, // Langeais
+		{47.2610, -0.0750}, // Saumur
+	},
+	"angers_nantes": {
+		{47.3850, -0.8540}, // Chalonnes
+		{47.3620, -1.1850}, // Ancenis
+	},
+	// Axe Paris - Bretagne / Pays de la Loire
+	"paris_montparnasse_le_mans": {
+		{48.7520, 2.2150}, // Clamart / Versailles
+		{48.4450, 1.4920}, // Chartres
+		{48.2410, 1.0540}, // Nogent-le-Rotrou
+		{48.0640, 0.5520}, // Connerré
+	},
+	"massy_tgv_le_mans": {
+		{48.5620, 2.0120}, // Dourdan
+		{48.2410, 1.0540}, // Nogent-le-Rotrou
+		{48.0640, 0.5520}, // Connerré
+	},
+	"le_mans_rennes": {
+		{48.0320, -0.2150}, // Sablé
+		{48.0720, -0.7710}, // Laval
+		{48.1120, -1.2140}, // Vitré
+	},
+	"le_mans_laval": {
+		{48.0320, -0.2150},
+		{48.0720, -0.7710},
+	},
+	"laval_rennes": {
+		{48.1120, -1.2140},
+	},
+	// Axe Paris - Normandie
+	"paris_saint_lazare_mantes": {
+		{48.9120, 2.2150}, // Poissy
+		{48.9850, 1.8850}, // Épône
+	},
+	"mantes_rouen": {
+		{49.0920, 1.4850}, // Vernon
+		{49.2150, 1.2850}, // Gaillon / Val-de-Reuil
+	},
+	"rouen_le_havre": {
+		{49.6220, 0.7501}, // Yvetot
+		{49.5210, 0.3850}, // Bréauté-Beuzeville
+	},
+	// Axe Bourgogne & Sillon Rhodanien
+	"paris_lyon_montereau": {
+		{48.6508, 2.5372}, // Combs-la-Ville
+		{48.4230, 2.9850}, // Melun
+	},
+	"montereau_sens": {
+		{48.3120, 3.1250}, // Pont-sur-Yonne
+	},
+	"sens_laroche_migennes": {
+		{48.0920, 3.4120}, // Joigny
+	},
+	"laroche_migennes_dijon": {
+		{47.7820, 4.0530}, // Tonnerre
+		{47.6120, 4.3120}, // Montbard
+		{47.3120, 4.7540}, // Blaisy-Bas
+	},
+	"dijon_chalon": {
+		{47.1540, 4.9540}, // Beaune
+		{46.9850, 4.8850}, // Chagny
+	},
+	"chalon_macon": {
+		{46.6540, 4.8540}, // Tournus
+	},
+	"macon_lyon": {
+		{46.0350, 4.8870}, // Villefranche-sur-Saône
+		{45.8640, 4.8960}, // Neuville-sur-Saône
+	},
+	"lyon_grenoble": {
+		{45.6210, 5.0850}, // Saint-Quentin-Fallavier
+		{45.4120, 5.3850}, // Bourgoin-Jallieu
+		{45.2850, 5.5850}, // Rives / Voiron
+	},
+	"lyon_chambery": {
+		{45.6210, 5.0850}, // Saint-Quentin-Fallavier
+		{45.5850, 5.4850}, // La Tour-du-Pin
+		{45.5520, 5.8540}, // Pont-de-Beauvoisin
+	},
+	"chambery_annecy": {
+		{45.6850, 5.9120}, // Aix-les-Bains
+		{45.7850, 6.0120}, // Rumilly
 	},
 	// LGV Sud-Europe Atlantique : Poitiers -> Angoulême
 	"poitiers_angouleme": {
@@ -1105,19 +1243,49 @@ var detailedRailCurves = map[string][][2]float64{
 		{50.1540, 2.9850}, // Bapaume
 		{50.4520, 3.0850}, // Seclin
 	},
-	// LGV Est : Paris Est -> Champagne-Ardenne TGV -> Strasbourg
+	// LGV Est : Paris Est -> Champagne-Ardenne TGV -> Meuse TGV -> Lorraine TGV -> Sarrebourg -> Saverne -> Strasbourg
 	"paris_est_champagne_ardenne_tgv": {
 		{48.9120, 2.6540}, // Vaires-sur-Marne
+		{49.0120, 2.9540}, // Meaux Ouest
 		{49.0540, 3.2120}, // Château-Thierry Nord
+		{49.1240, 3.6540}, // Dormans
 	},
-	"champagne_ardenne_tgv_lorraine_tgv": {
-		{49.0120, 4.8540}, // Sainte-Menehould
-		{48.9850, 5.5120}, // Meuse TGV
+	"champagne_ardenne_tgv_meuse_tgv": {
+		{49.1540, 4.3120}, // Somme-Vesle
+		{49.0720, 4.6540}, // Sainte-Menehould
+		{49.0250, 4.9540}, // Forêt d'Argonne
 	},
-	"lorraine_tgv_strasbourg": {
+	"meuse_tgv_lorraine_tgv": {
+		{48.9620, 5.5120}, // Vigneulles-lès-Hattonchâtel
+		{48.9540, 5.8540}, // Prény / Moselle Ouest
+	},
+	"lorraine_tgv_sarrebourg": {
 		{48.8850, 6.7540}, // Morhange
-		{48.7850, 7.2140}, // Tunnel de Saverne
-		{48.6540, 7.5420}, // Plaine d'Alsace
+		{48.8120, 6.9540}, // Mittersheim
+	},
+	"sarrebourg_saverne": {
+		{48.7850, 7.2140}, // Tunnel de Saverne (Vosges)
+	},
+	"saverne_strasbourg": {
+		{48.7120, 7.4540}, // Dettwiller
+		{48.6540, 7.6120}, // Vendenheim
+	},
+	// Normandie : Caen -> Lisieux -> Serquigny -> Elbeuf -> Rouen (Ligne de la Vallée de la Seine & Risle)
+	"caen_lisieux": {
+		{49.1540, -0.1540}, // Moult-Argences
+		{49.1350, 0.0540},  // Mézidon Vallée d'Auge
+	},
+	"lisieux_serquigny": {
+		{49.0870, 0.4540}, // Bernay
+		{49.1050, 0.6540}, // Beaumont-le-Roger
+	},
+	"serquigny_elbeuf": {
+		{49.1850, 0.8120}, // Brionne / Vallée de la Risle
+		{49.2540, 0.9540}, // Bourgtheroulde
+	},
+	"elbeuf_rouen": {
+		{49.3120, 1.0540}, // Oissel (Boucle de la Seine)
+		{49.3850, 1.0850}, // Sotteville-lès-Rouen
 	},
 }
 

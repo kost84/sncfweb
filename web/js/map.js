@@ -267,18 +267,40 @@ const TrainMap = {
     updateTrains(trains) {
         if (!trains) return;
         
-        // Filtrer les trains strictement dans les frontières françaises et ancrer la position backend
+        // Filtrer les trains strictement dans les frontières françaises et calculer la géométrie de voie
         this.allTrains = trains
             .filter(t => {
                 return t.current_lat >= 41.2 && t.current_lat <= 51.3 &&
                        t.current_lon >= -5.5 && t.current_lon <= 9.8;
             })
-            .map(t => ({
-                ...t,
-                _baseLat: t.current_lat,
-                _baseLon: t.current_lon,
-                _driftSec: 0
-            }));
+            .map(t => {
+                const railPath = [[t.origin_lat, t.origin_lon]];
+                if (t.waypoints && Array.isArray(t.waypoints) && t.waypoints.length > 0) {
+                    railPath.push(...t.waypoints);
+                }
+                railPath.push([t.dest_lat, t.dest_lon]);
+
+                // Calcul de la distance totale cumulée le long des rails
+                let trackDistKm = 0;
+                for (let i = 0; i < railPath.length - 1; i++) {
+                    const p1 = railPath[i];
+                    const p2 = railPath[i + 1];
+                    const dLat = (p2[0] - p1[0]) * 111.32;
+                    const dLon = (p2[1] - p1[1]) * 111.32 * Math.cos(p1[0] * Math.PI / 180);
+                    trackDistKm += Math.hypot(dLat, dLon);
+                }
+                if (trackDistKm < 5) trackDistKm = 30;
+
+                return {
+                    ...t,
+                    _railPath: railPath,
+                    _trackDistKm: trackDistKm,
+                    _progress: typeof t.progress === 'number' ? t.progress : 0.5,
+                    _baseLat: t.current_lat,
+                    _baseLon: t.current_lon,
+                    _driftSec: 0
+                };
+            });
 
         // Si un train est actuellement sélectionné, resynchroniser ses données fraîches
         if (this.selectedTrain) {
@@ -400,19 +422,64 @@ const TrainMap = {
         }
     },
 
-    // 5. Micro-animation bornée à vitesse réelle (1x) le long du cap backend sans dérive hors des rails
+    // 5. Interpolation mathématique exacte le long du tracé ferroviaire
+    interpolateAlongTrack(points, progress) {
+        if (!points || points.length === 0) return null;
+        if (points.length === 1) return { lat: points[0][0], lon: points[0][1], bearing: 0 };
+
+        let totalDist = 0;
+        const segs = [];
+        for (let i = 0; i < points.length - 1; i++) {
+            const p1 = points[i];
+            const p2 = points[i + 1];
+            const dLat = (p2[0] - p1[0]) * 111.32;
+            const dLon = (p2[1] - p1[1]) * 111.32 * Math.cos(p1[0] * Math.PI / 180);
+            const d = Math.hypot(dLat, dLon);
+            segs.push({ from: p1, to: p2, dist: d });
+            totalDist += d;
+        }
+
+        if (totalDist === 0) return { lat: points[0][0], lon: points[0][1], bearing: 0 };
+
+        const targetDist = Math.max(0, Math.min(1, progress)) * totalDist;
+        let accum = 0;
+
+        for (const seg of segs) {
+            if (accum + seg.dist >= targetDist || seg.dist === 0) {
+                const ratio = seg.dist > 0 ? (targetDist - accum) / seg.dist : 0;
+                const lat = seg.from[0] + (seg.to[0] - seg.from[0]) * ratio;
+                const lon = seg.from[1] + (seg.to[1] - seg.from[1]) * ratio;
+
+                // Azimut tangent au rail
+                const radLat1 = seg.from[0] * Math.PI / 180;
+                const radLat2 = seg.to[0] * Math.PI / 180;
+                const radDLon = (seg.to[1] - seg.from[1]) * Math.PI / 180;
+                const y = Math.sin(radDLon) * Math.cos(radLat2);
+                const x = Math.cos(radLat1) * Math.sin(radLat2) - Math.sin(radLat1) * Math.cos(radLat2) * Math.cos(radDLon);
+                const bearing = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+
+                return { lat, lon, bearing };
+            }
+            accum += seg.dist;
+        }
+
+        const last = points[points.length - 1];
+        return { lat: last[0], lon: last[1], bearing: 0 };
+    },
+
+    // Micro-animation fluide à 60 FPS contrainte STRICTEMENT sur les voies ferrées
     startMovementAnimation() {
-        const MAX_DRIFT_SEC = 20.0;
+        const MAX_DRIFT_SEC = 25.0;
 
         const animate = (timestamp) => {
             if (!this.lastAnimTime) this.lastAnimTime = timestamp;
             const deltaSec = (timestamp - this.lastAnimTime) / 1000.0;
             this.lastAnimTime = timestamp;
 
-            // Micro-avancement à vitesse réelle 1x, strictement borné entre deux rafraîchissements backend
+            // Micro-avancement le long des rails sans jamais quitter les voies
             if (deltaSec > 0 && deltaSec < 1.0 && this.allTrains.length > 0) {
                 this.allTrains.forEach(t => {
-                    if (t.is_cancelled || t.progress >= 0.95 || typeof t.bearing !== 'number') return;
+                    if (t.is_cancelled || !t._railPath || t._railPath.length < 2) return;
 
                     const currentDrift = t._driftSec || 0;
                     if (currentDrift >= MAX_DRIFT_SEC) return;
@@ -420,41 +487,38 @@ const TrainMap = {
                     const stepSec = Math.min(deltaSec, MAX_DRIFT_SEC - currentDrift);
                     if (stepSec <= 0) return;
 
-                    // Vitesse réelle 1x en degrés par seconde (1° de latitude ≈ 111.32 km)
+                    // Progression kilométrique réelle le long du tracé ferré
                     const speedKmh = t.estimated_speed_kmh || 140;
-                    const speedDegPerSec = (speedKmh / 3600.0) / 111.32;
+                    const deltaProgress = (speedKmh / 3600.0) / t._trackDistKm * stepSec;
+                    const nextProgress = Math.min(0.96, (t._progress || 0.1) + deltaProgress);
 
-                    const rad = (t.bearing * Math.PI) / 180.0;
-                    const dLat = Math.cos(rad) * speedDegPerSec * stepSec;
-                    const cosLat = Math.cos((t.current_lat * Math.PI) / 180.0);
-                    const dLon = cosLat > 0.1 ? (Math.sin(rad) * speedDegPerSec * stepSec) / cosLat : 0;
+                    // Calcul de la position exacte sur le rail
+                    const nextPos = this.interpolateAlongTrack(t._railPath, nextProgress);
+                    if (!nextPos) return;
 
-                    const nextLat = t.current_lat + dLat;
-                    const nextLon = t.current_lon + dLon;
-
-                    // Rester strictement dans les frontières françaises et ne pas dépasser la destination
-                    if (nextLat < 41.2 || nextLat > 51.3 || nextLon < -5.5 || nextLon > 9.8) return;
-                    if (t.dest_lat && t.dest_lon) {
-                        const prevDistSq = Math.pow(t.dest_lat - t.current_lat, 2) + Math.pow(t.dest_lon - t.current_lon, 2);
-                        const nextDistSq = Math.pow(t.dest_lat - nextLat, 2) + Math.pow(t.dest_lon - nextLon, 2);
-                        if (nextDistSq >= prevDistSq) return;
+                    t.current_lat = nextPos.lat;
+                    t.current_lon = nextPos.lon;
+                    if (typeof nextPos.bearing === 'number') {
+                        t.bearing = Math.round(nextPos.bearing * 10) / 10;
                     }
-
-                    t.current_lat = nextLat;
-                    t.current_lon = nextLon;
+                    t._progress = nextProgress;
                     t._driftSec = currentDrift + stepSec;
 
-                    // Si ce train est actuellement suivi, recentrer la caméra au fur et à mesure de son avancée
+                    // Si ce train est actuellement suivi, recentrer la caméra au fur et à mesure
                     if (this.followingTrain && this.selectedTrain && this.selectedTrain.train_number === t.train_number) {
-                        this.selectedTrain.current_lat = nextLat;
-                        this.selectedTrain.current_lon = nextLon;
-                        this.map.panTo([nextLat, nextLon], { animate: false });
+                        this.selectedTrain.current_lat = nextPos.lat;
+                        this.selectedTrain.current_lon = nextPos.lon;
+                        this.map.panTo([nextPos.lat, nextPos.lon], { animate: false });
                     }
 
-                    // Mettre à jour le marqueur visuel s'il est affiché à l'écran
+                    // Mettre à jour le marqueur visuel
                     const marker = this.visibleMarkers.get(t.train_number);
                     if (marker) {
-                        marker.setLatLng([t.current_lat, t.current_lon]);
+                        marker.setLatLng([nextPos.lat, nextPos.lon]);
+                        if (this.renderEngine === 'dom') {
+                            const pin = document.getElementById(`pin-${t.train_number}`);
+                            if (pin) pin.style.transform = `rotate(${t.bearing}deg)`;
+                        }
                     }
                 });
             }
@@ -493,21 +557,24 @@ const TrainMap = {
         this.routeLayer.clearLayers();
 
         if (t.origin_lat && t.dest_lat) {
-            const pathLine = L.polyline([
-                [t.origin_lat, t.origin_lon],
-                [t.current_lat, t.current_lon],
-                [t.dest_lat, t.dest_lon]
-            ], {
-                color: '#94a3b8',
-                weight: 2.5,
-                opacity: 0.85,
-                dashArray: '6, 8'
+            // Tracé fidèle le long de tous les waypoints de la voie ferrée
+            const trackPoints = [[t.origin_lat, t.origin_lon]];
+            if (t.waypoints && Array.isArray(t.waypoints) && t.waypoints.length > 0) {
+                trackPoints.push(...t.waypoints);
+            }
+            trackPoints.push([t.dest_lat, t.dest_lon]);
+
+            const pathLine = L.polyline(trackPoints, {
+                color: '#38bdf8',
+                weight: 3.5,
+                opacity: 0.9,
+                dashArray: '8, 6'
             });
 
             this.routeLayer.addLayer(pathLine);
 
             const origMarker = L.circleMarker([t.origin_lat, t.origin_lon], {
-                radius: 5,
+                radius: 5.5,
                 fillColor: '#10b981',
                 color: '#ffffff',
                 weight: 1.5,
@@ -515,7 +582,7 @@ const TrainMap = {
             }).bindTooltip(`Départ : ${t.origin_name}`);
 
             const destMarker = L.circleMarker([t.dest_lat, t.dest_lon], {
-                radius: 5,
+                radius: 5.5,
                 fillColor: '#ef4444',
                 color: '#ffffff',
                 weight: 1.5,

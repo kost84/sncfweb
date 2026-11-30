@@ -3,7 +3,7 @@
  * Service Worker PWA : Cache hors-ligne des assets, tuiles cartographiques et fiches horaires
  */
 
-const CACHE_NAME = 'sncfweb-cache-v1.1';
+const CACHE_NAME = 'sncfweb-cache-v1.1.3';
 const STATIC_ASSETS = [
     '/',
     '/css/variables.css',

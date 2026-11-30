@@ -68,7 +68,10 @@ func TestInterpolateRailPosition(t *testing.T) {
 	dest := Station{Name: "Marseille Saint-Charles", Lat: 43.3027, Lon: 5.3804}
 
 	// À 50% de progression, le train doit se situer entre Paris et Marseille (proche de Lyon/Avignon)
-	lat, lon, bearing := interpolateRailPosition(orig, dest, 0.5)
+	lat, lon, bearing, wps := interpolateRailPosition(orig, dest, 0.5)
+	if len(wps) == 0 {
+		t.Errorf("Waypoints ferroviaires attendus, obtenu 0")
+	}
 
 	if lat >= orig.Lat || lat <= dest.Lat {
 		t.Errorf("Latitude interpolée invalide: %.4f (doit être entre %.4f et %.4f)", lat, dest.Lat, orig.Lat)
@@ -446,7 +449,7 @@ func TestFindRailCorridorWaypoints_AllMajorAxes(t *testing.T) {
 			if len(wps) == 0 {
 				t.Fatalf("findRailCorridorWaypoints a renvoyé vide")
 			}
-			lat, lon, _ := interpolateRailPosition(tc.orig, tc.dest, 0.5)
+			lat, lon, _, _ := interpolateRailPosition(tc.orig, tc.dest, 0.5)
 			if lat < 42.0 || lat > 51.5 || lon < -5.0 || lon > 8.5 {
 				t.Errorf("Position interpolée hors France métropolitaine: %.4f, %.4f", lat, lon)
 			}

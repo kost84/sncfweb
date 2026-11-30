@@ -54,10 +54,11 @@ type TrainLivePosition struct {
 	DelaySeconds   int     `json:"delay_seconds"`
 	DelayMinutes   int     `json:"delay_minutes"`
 	IsCancelled    bool    `json:"is_cancelled"`
-	Status         string  `json:"status"` // "A_L_HEURE", "RETARDE", "SUPPRIME"
-	StatusText     string  `json:"status_text"`
-	EstimatedSpeed int     `json:"estimated_speed_kmh"` // Estimation de vitesse moyenne (ex: 280 pour TGV, 120 pour TER)
-	LastUpdate     string  `json:"last_update"`
+	Status         string       `json:"status"` // "A_L_HEURE", "RETARDE", "SUPPRIME"
+	StatusText     string       `json:"status_text"`
+	EstimatedSpeed int          `json:"estimated_speed_kmh"` // Estimation de vitesse moyenne (ex: 280 pour TGV, 120 pour TER)
+	LastUpdate     string       `json:"last_update"`
+	Waypoints      [][2]float64 `json:"waypoints,omitempty"` // Tracé ferroviaire dense sur les rails réels
 }
 
 // StationTimetable contient les départs et arrivées en direct d'une gare
