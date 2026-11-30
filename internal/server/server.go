@@ -106,7 +106,7 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 	serverTime := now.Format("15:04:05")
 	serverDate := now.Format("02/01/2006")
 
-	title := "SNCFWeb - Suivi des trains en direct & Horaires de gares"
+	title := "VOIE WEB - Suivi des trains en direct & Horaires de gares"
 	stationName := ""
 	stationUIC := ""
 
@@ -117,7 +117,7 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 		if st, found := s.handlers.sm.GetStationByUIC(uic); found {
 			stationName = st.Name
 			stationUIC = st.UIC
-			title = fmt.Sprintf("%s - Horaires de gare en direct | SNCFWeb", st.Name)
+			title = fmt.Sprintf("%s - Horaires de gare en direct | VOIE WEB", st.Name)
 		}
 	}
 

@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/svg+xml" href="icons/icon-192.svg">
-    <title>{{ if .Title }}{{ .Title }}{{ else }}SNCFWeb - Suivi des trains en direct & Horaires de gares{{ end }}</title>
+    <title>{{ if .Title }}{{ .Title }}{{ else }}VOIE WEB - Suivi des trains en direct & Horaires de gares{{ end }}</title>
     
     <!-- Polices Google Font Inter & Fira Code -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,13 +21,13 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
     
-    <!-- Styles modulaires de l'application (Agent 2) -->
-    <link rel="stylesheet" href="css/variables.css">
-    <link rel="stylesheet" href="css/header.css">
-    <link rel="stylesheet" href="css/filters.css">
-    <link rel="stylesheet" href="css/map.css">
-    <link rel="stylesheet" href="css/board.css">
-    <link rel="stylesheet" href="css/responsive.css">
+    <!-- Styles modulaires de l'application -->
+    <link rel="stylesheet" href="css/variables.css?v=1.1.4">
+    <link rel="stylesheet" href="css/header.css?v=1.1.4">
+    <link rel="stylesheet" href="css/filters.css?v=1.1.4">
+    <link rel="stylesheet" href="css/map.css?v=1.1.4">
+    <link rel="stylesheet" href="css/board.css?v=1.1.4">
+    <link rel="stylesheet" href="css/responsive.css?v=1.1.4">
 </head>
 <body>
     <div class="app-layout">
@@ -35,7 +35,10 @@
         <header class="app-header">
             <div class="brand">
                 <div class="brand-logo">
-                    <span class="logo-sncf">SNCF</span><span class="logo-web">web</span>
+                    <img src="img/logo.jpg" alt="VOIE WEB" class="brand-logo-img">
+                    <div class="brand-text">
+                        <span class="brand-voie">VOIE</span><span class="brand-web">WEB</span>
+                    </div>
                 </div>
                 <div class="live-pill" id="livePill" title="Flux temps réel actif">
                     <span class="pulse-dot"></span>
@@ -250,9 +253,9 @@
     </script>
 
     <!-- Scripts de l'application -->
-    <script src="js/france_mask.js?v=1.1.3"></script>
-    <script src="js/boards.js?v=1.1.3"></script>
-    <script src="js/map.js?v=1.1.3"></script>
-    <script src="js/app.js?v=1.1.3"></script>
+    <script src="js/france_mask.js?v=1.1.4"></script>
+    <script src="js/boards.js?v=1.1.4"></script>
+    <script src="js/map.js?v=1.1.4"></script>
+    <script src="js/app.js?v=1.1.4"></script>
 </body>
 </html>

@@ -1,12 +1,12 @@
 {
-  "name": "SNCFWeb - Trafic Ferroviaire & Horaires en Direct",
-  "short_name": "SNCFWeb",
+  "name": "VOIE WEB - Trafic Ferroviaire & Horaires en Direct",
+  "short_name": "VOIE WEB",
   "description": "Suivi des trains en direct sur les voies ferrées de France et panneaux d'affichage des gares en temps réel.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#090d16",
-  "theme_color": "#0088ce",
+  "background_color": "#070c18",
+  "theme_color": "#070c18",
   "categories": ["transportation", "travel", "navigation"],
   "icons": [
     {

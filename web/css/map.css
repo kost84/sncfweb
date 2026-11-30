@@ -211,17 +211,20 @@
 }
 
 .train-badge-type {
-    background: var(--sncf-blue);
-    color: #fff;
+    background: #1e293b;
+    color: #94a3b8;
     font-weight: 800;
-    padding: 4px 10px;
-    border-radius: 4px;
-    font-size: 13px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
 }
 
-.train-badge-type.tgv { background: #b91c1c; }
-.train-badge-type.ter { background: #0284c7; }
-.train-badge-type.intercites { background: #7c3aed; }
+.train-badge-type.tgv { background: #4c0519; color: #fecdd3; border: 1px solid #9f1239; }
+.train-badge-type.ter { background: #082f49; color: #bae6fd; border: 1px solid #0369a1; }
+.train-badge-type.intercites { background: #2e1065; color: #e9d5ff; border: 1px solid #6b21a8; }
+.train-badge-type.transilien { background: #022c22; color: #a7f3d0; border: 1px solid #047857; }
 
 .train-route-display {
     background: var(--bg-card);

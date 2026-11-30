@@ -1,35 +1,51 @@
 /* ==========================================================================
-   SNCFWeb - Variables & Thème Global
+   VOIE WEB - Variables & Thème Professionnel Transport
    ========================================================================== */
 
 :root {
-    --bg-dark: #0a0f1d;
-    --bg-panel: #131b2e;
-    --bg-card: #1c2742;
-    --bg-hover: #263559;
-    --border-color: #2b395b;
+    /* Nuances de fond ultra-profondes (Hall de gare & Carte) */
+    --bg-dark: #070c18;
+    --bg-panel: #0c1424;
+    --bg-card: #121c32;
+    --bg-hover: #1b2944;
+    --bg-table-stripe: #09101f;
+    --border-color: rgba(255, 255, 255, 0.08);
+    --border-subtle: rgba(255, 255, 255, 0.04);
     
+    /* Textes ultra-contrastés */
     --text-primary: #f8fafc;
     --text-secondary: #94a3b8;
     --text-muted: #64748b;
     
-    --sncf-red: #d11242;
-    --sncf-red-glow: rgba(209, 18, 66, 0.35);
-    --sncf-blue: #0088ce;
-    --rail-yellow: #f59e0b;
-    --green-ontime: #10b981;
-    --orange-delayed: #f97316;
-    --red-cancelled: #ef4444;
-    
+    /* Identité Voie Web (couleurs exactes du nouveau logo) */
+    --brand-coral: #fb7185;
+    --brand-cyan: #38bdf8;
+    --brand-blue: #0284c7;
+
+    /* Signalétique ferroviaire authentique */
+    --voie-amber: #f59e0b;
+    --voie-amber-bg: rgba(245, 158, 11, 0.08);
+    --voie-amber-border: rgba(245, 158, 11, 0.45);
+    --status-ontime: #10b981;
+    --status-delayed: #f59e0b;
+    --status-cancelled: #ef4444;
+
+    /* Typographies professionnelles */
     --font-main: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --font-mono: 'Fira Code', monospace;
-    --transition-fast: 0.2s ease;
+    --font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --transition-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 * {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+}
+
+html, body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
 }
 
 body {

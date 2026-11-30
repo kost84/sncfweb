@@ -129,10 +129,10 @@
 }
 
 .filter-chip, .station-chip {
-    background: var(--bg-card);
+    background: #0f172a;
     border: 1px solid var(--border-color);
     color: var(--text-secondary);
-    padding: 5px 10px;
+    padding: 5px 11px;
     border-radius: 4px;
     font-size: 12px;
     font-weight: 600;
@@ -142,11 +142,12 @@
 
 .filter-chip:hover, .station-chip:hover {
     color: var(--text-primary);
-    background: var(--bg-hover);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.15);
 }
 
 .filter-chip.active {
-    background: var(--sncf-red);
+    background: var(--brand-blue);
     color: #fff;
-    border-color: var(--sncf-red);
+    border-color: var(--brand-blue);
 }
