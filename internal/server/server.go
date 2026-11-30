@@ -18,7 +18,7 @@ import (
 
 // Version est l'unique source de vérité du versioning des assets (?v=...) et de app_version.
 // Elle est injectée par le serveur dans index.html au rendu (voir addAssetVersion).
-const Version = "1.3.0"
+const Version = "1.3.1"
 
 var assetRe = regexp.MustCompile(`((?:css|js)/[A-Za-z0-9_.\-]+\.(?:css|js))(")`)
 

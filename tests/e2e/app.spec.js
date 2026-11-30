@@ -141,9 +141,10 @@ test.describe('VOIE WEB E2E', () => {
     expect(metrics.refRight).toBeLessThanOrEqual(375);
   });
 
-  test('HTML statique brut sans {{ et affichage mode démo', async () => {
+  test('HTML statique brut sans {{ ni bandeau démo', async () => {
     const rawHtml = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
     expect(rawHtml).not.toContain('{{');
     expect(rawHtml).not.toContain('}}');
+    expect(rawHtml).not.toContain('demoBanner');
   });
 });

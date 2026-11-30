@@ -394,17 +394,16 @@ def main():
         assert "{{" not in raw_html and "}}" not in raw_html, "Tags {{ }} encore présents dans web/index.html !"
 
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
-        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap && window.TrainMap.allTrains.length > 0 && !document.getElementById('demoBanner').hidden && window.App.allStationsCache.length > 2000 && document.querySelectorAll('#boardTableBody .board-row').length > 0)", timeout=15, desc="Chargement statique complet")
+        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap && window.TrainMap.allTrains.length > 0 && window.App.allStationsCache.length > 2000 && document.querySelectorAll('#boardTableBody .board-row').length > 0)", timeout=15, desc="Chargement statique complet")
         stat = cdp.eval_js("""(() => {
             const syncTxt = document.getElementById('boardSyncTime').textContent;
-            const demoHidden = document.getElementById('demoBanner').hidden;
-            const demoTxt = document.getElementById('demoBanner').textContent;
+            const demoBannerRemoved = document.getElementById('demoBanner') === null;
             const hasQuimper = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('quimper'));
             const hasBiarritz = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('biarritz'));
             const hasStEtienne = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('saint etienne'));
-            return { totalStations: window.App.allStationsCache.length, syncTxt, demoHidden, demoTxt, hasQuimper, hasBiarritz, hasStEtienne };
+            return { totalStations: window.App.allStationsCache.length, syncTxt, demoBannerRemoved, hasQuimper, hasBiarritz, hasStEtienne };
         })()""")
-        assert not stat["demoHidden"] and "Mode démo" in stat["demoTxt"], f"Bannière démo KO: {stat}"
+        assert stat["demoBannerRemoved"], f"Bannière démo encore présente: {stat}"
         assert stat["syncTxt"].startswith("Données du "), f"Horodatage tableau hors github.io KO: {stat}"
         assert stat["hasQuimper"] and stat["hasBiarritz"] and stat["hasStEtienne"], f"Annuaire/normalisation KO: {stat}"
         print(f"[E2E] OK Mode statique ({stat['totalStations']} gares, Quimper/Biarritz/Saint-Etienne OK, sync='{stat['syncTxt']}')")

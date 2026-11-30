@@ -24,9 +24,6 @@ window.App = {
 
     init() {
         console.log('[Agent 1 - Frontend] Initialisation de VOIE WEB...');
-        if (this.isStaticHost) {
-            this.showDemoBanner();
-        }
         this.hydrateFromServer();
         this.loadFavorites();
         this.renderFavoritesBar();
@@ -57,20 +54,6 @@ window.App = {
         const hh = String(d.getHours()).padStart(2, '0');
         const mi = String(d.getMinutes()).padStart(2, '0');
         return `${dd}/${mm} à ${hh}:${mi}`;
-    },
-
-    showDemoBanner() {
-        const el = document.getElementById('demoBanner');
-        if (!el) return;
-        el.hidden = false;
-        if (this.snapshotTime) {
-            const formatted = this.formatSnapshotTime(this.snapshotTime);
-            el.textContent = formatted
-                ? `Mode démo (GitHub Pages) : données SNCF du ${formatted} — mise à jour auto toutes les 10 min, hors temps réel continu.`
-                : 'Mode démo : données instantanées (sans serveur temps réel).';
-        } else {
-            el.textContent = 'Mode démo : données instantanées (sans serveur temps réel).';
-        }
     },
 
     bindOfflineEvents() {
@@ -661,7 +644,6 @@ window.App = {
 
             if (fromSnapshot) {
                 this.snapshotTime = data.generated_at || new Date().toISOString();
-                this.showDemoBanner();
                 const syncEl = document.getElementById('boardSyncTime');
                 if (syncEl && this.snapshotTime && typeof Boards !== 'undefined' && Boards.currentUIC) {
                     syncEl.textContent = `Données du ${this.formatSnapshotTime(this.snapshotTime)}`;

@@ -1,15 +1,4 @@
-/* Bandeau mode démo + bandeau hors ligne + lien d'évitement (aplats unis) */
-.demo-banner {
-    background: #fff8db;
-    border-bottom: 1px solid #e6c656;
-    color: #5c4200;
-    font-size: 12px;
-    font-weight: 600;
-    text-align: center;
-    padding: 6px 12px;
-}
-.demo-banner[hidden] { display: none !important; }
-
+/* Bandeau hors ligne + lien d'évitement (aplat uni) */
 .offline-banner {
     background: var(--sncf-red);
     border-bottom: 1px solid #a81d13;
