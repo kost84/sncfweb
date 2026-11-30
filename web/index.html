@@ -23,6 +23,38 @@
     <link rel="stylesheet" href="css/responsive.css">
 </head>
 <body>
+    <!-- Filtres SVG pour la coloration unifiée et éclatante des voies ferrées -->
+    <svg style="position: absolute; width: 0; height: 0; overflow: hidden;" aria-hidden="true" version="1.1" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <!-- 1. Filtre Cyan Électrique : projette toute voie en rgb(0, 210, 255) -->
+        <filter id="rail-filter-cyan" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" values="
+            0 0 0 0 0.00
+            0 0 0 0 0.82
+            0 0 0 0 1.00
+            0.3 0.59 0.11 0 0" />
+        </filter>
+
+        <!-- 2. Filtre Ambre TGV : projette toute voie en rgb(245, 158, 11) -->
+        <filter id="rail-filter-amber" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" values="
+            0 0 0 0 0.96
+            0 0 0 0 0.62
+            0 0 0 0 0.04
+            0.3 0.59 0.11 0 0" />
+        </filter>
+
+        <!-- 3. Filtre Vert Émeraude : projette toute voie en rgb(16, 185, 129) -->
+        <filter id="rail-filter-emerald" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" values="
+            0 0 0 0 0.06
+            0 0 0 0 0.73
+            0 0 0 0 0.50
+            0.3 0.59 0.11 0 0" />
+        </filter>
+      </defs>
+    </svg>
+
     <div class="app-layout">
         <!-- Barre supérieure de navigation & KPIs -->
         <header class="app-header">
@@ -116,6 +148,29 @@
             <section id="mapView" class="view-panel active">
                 <div id="map" class="leaflet-map"></div>
                 
+                <!-- Contrôles flottants de la carte : Sélecteur Satellite / Carte Sombre & Couleur Rails -->
+                <div class="map-layer-switcher">
+                    <div class="switcher-group">
+                        <button class="switcher-btn active" id="btnLayerDark" data-layer="dark" title="Fond sombre sans route automobile">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                            <span>Carte Sombre</span>
+                        </button>
+                        <button class="switcher-btn" id="btnLayerSatellite" data-layer="satellite" title="Vue Satellite haute définition (Google / Imagerie)">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>
+                            <span>Vue Satellite</span>
+                        </button>
+                    </div>
+                    <div class="rail-color-picker">
+                        <span class="picker-label">Rails :</span>
+                        <button class="color-dot-btn active color-cyan" data-color="cyan" title="Rails Cyan Électrique"></button>
+                        <button class="color-dot-btn color-amber" data-color="amber" title="Rails Ambre TGV"></button>
+                        <button class="color-dot-btn color-emerald" data-color="emerald" title="Rails Émeraude"></button>
+                    </div>
+                    <div class="france-territory-tag" title="Territoire français isolé - Pays frontaliers masqués">
+                        <span class="france-flag">🇫🇷</span> France Uniquement
+                    </div>
+                </div>
+
                 <!-- Légende de la carte -->
                 <div class="map-legend">
                     <div class="legend-header">Légende du réseau</div>
@@ -123,7 +178,7 @@
                     <div class="legend-item"><span class="badge-dot delayed-low"></span> Retard modéré (3-15 min)</div>
                     <div class="legend-item"><span class="badge-dot delayed-high"></span> Retard important (> 15 min)</div>
                     <div class="legend-item"><span class="badge-dot cancelled"></span> Train Supprimé</div>
-                    <div class="legend-item"><span class="rail-line-sample"></span> Rails (OpenRailwayMap)</div>
+                    <div class="legend-item"><span class="rail-line-sample" id="legendRailSample"></span> Voies ferrées actives</div>
                 </div>
 
                 <!-- Tiroir latéral pour détail du train sélectionné -->
@@ -208,6 +263,7 @@
     </div>
 
     <!-- Scripts de l'application -->
+    <script src="js/france_mask.js"></script>
     <script src="js/boards.js"></script>
     <script src="js/map.js"></script>
     <script src="js/app.js"></script>

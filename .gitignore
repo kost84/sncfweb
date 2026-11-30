@@ -13,6 +13,7 @@ sncfweb
 *.log
 RAPPORT_PROBLEMES.md
 *PROBLEMES*.md
+scratch/
 
 # OS & IDE
 .DS_Store

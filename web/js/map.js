@@ -5,6 +5,12 @@
 
 const TrainMap = {
     map: null,
+    darkBaseLayer: null,
+    satelliteLayer: null,
+    currentBase: 'dark', // 'dark' | 'satellite'
+    railLayer: null,
+    railColor: 'cyan', // 'cyan' | 'amber' | 'emerald'
+    maskLayer: null,
     trainsLayer: null,
     stationsLayer: null,
     routeLayer: null,
@@ -46,28 +52,155 @@ const TrainMap = {
         // Contrôle de zoom en bas à droite
         L.control.zoom({ position: 'bottomright' }).addTo(this.map);
 
-        // 2. Fond de carte sobre haute définition (Esri Dark Gray Canvas)
-        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        // 2. Création de panneaux Leaflet ordonnés (Z-Index optimisé)
+        // Les voies ferrées sont au z-index 350
+        this.map.createPane('railPane');
+        this.map.getPane('railPane').style.zIndex = 350;
+        this.map.getPane('railPane').style.pointerEvents = 'none';
+
+        // Le masque territorial est au z-index 380 (strictement au-dessus des rails étrangers pour les masquer)
+        this.map.createPane('maskPane');
+        this.map.getPane('maskPane').style.zIndex = 380;
+        this.map.getPane('maskPane').style.pointerEvents = 'none';
+
+        // 3. Couches de fond de carte
+        // A. Fond sombre haute définition sans filigrane (Esri Dark Gray Canvas)
+        this.darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             attribution: 'Fond &copy; <a href="https://www.esri.com/">Esri</a> &copy; OpenStreetMap contributors',
             maxZoom: 16
-        }).addTo(this.map);
+        });
 
-        // 3. Voies ferrées (OpenRailwayMap) RESTREINTES STRICTEMENT À LA FRANCE
-        L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', {
+        // B. Vue Satellite haute définition (Google Satellite / Imagerie)
+        this.satelliteLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+            attribution: 'Imagerie &copy; Google Satellite / Esri World Imagery',
+            subdomains: ['0', '1', '2', '3'],
+            maxZoom: 20
+        });
+
+        // Activation de la couche sombre par défaut
+        this.darkBaseLayer.addTo(this.map);
+
+        // 4. Masque territorial inversé de la France (Occulte 100% des pays européens limitrophes)
+        if (window.FRANCE_MASK_GEOJSON) {
+            this.maskLayer = L.geoJSON(window.FRANCE_MASK_GEOJSON, {
+                pane: 'maskPane',
+                style: () => this.getMaskStyle(),
+                interactive: false
+            }).addTo(this.map);
+        }
+
+        // 5. Voies ferrées (OpenRailwayMap) avec coloration vive personnalisée et zéro route automobile
+        this.railLayer = L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', {
             attribution: 'Voies ferrées &copy; <a href="https://www.openrailwaymap.org">OpenRailwayMap</a>',
-            bounds: this.FRANCE_BOUNDS, // Ne charge AUCUNE voie ferrée hors de France
+            bounds: this.FRANCE_BOUNDS, // Ne charge aucune voie ferrée hors de France
             maxZoom: 18,
-            opacity: 0.88
+            opacity: 0.95,
+            pane: 'railPane',
+            className: 'railway-tiles railway-' + this.railColor
         }).addTo(this.map);
 
-        // Groupes de couches optimisés
+        // Groupes de couches métier
         this.routeLayer = L.layerGroup().addTo(this.map);
         this.stationsLayer = L.layerGroup().addTo(this.map);
         this.trainsLayer = L.layerGroup().addTo(this.map);
 
         this.bindEvents();
+        this.bindLayerSwitcherEvents();
         this.loadMajorStations();
         this.startMovementAnimation();
+    },
+
+    // Style dynamique du masque territorial
+    getMaskStyle() {
+        if (this.currentBase === 'satellite') {
+            return {
+                fillColor: '#070a0f',
+                fillOpacity: 0.92, // Masque obscurcissant les pays voisins en vue satellite
+                color: '#00d2ff',  // Liseré frontière cyan éclatant
+                weight: 2.5,
+                opacity: 0.95
+            };
+        } else {
+            return {
+                fillColor: '#090d16', // Fond sombre 100% opaque masquant totalement les pays limitrophes
+                fillOpacity: 1.0,
+                color: '#00d2ff',     // Liseré frontière néon
+                weight: 2,
+                opacity: 0.85
+            };
+        }
+    },
+
+    // Bascule entre Fond Sombre (Sans route) et Vue Satellite
+    setBaseLayer(mode) {
+        if (mode === this.currentBase) return;
+        this.currentBase = mode;
+
+        if (mode === 'satellite') {
+            if (this.map.hasLayer(this.darkBaseLayer)) {
+                this.map.removeLayer(this.darkBaseLayer);
+            }
+            this.satelliteLayer.addTo(this.map);
+        } else {
+            if (this.map.hasLayer(this.satelliteLayer)) {
+                this.map.removeLayer(this.satelliteLayer);
+            }
+            this.darkBaseLayer.addTo(this.map);
+        }
+
+        // Mettre à jour le masque pour correspondre à la vue
+        if (this.maskLayer) {
+            this.maskLayer.setStyle(this.getMaskStyle());
+        }
+
+        // Mettre à jour les boutons d'interface
+        document.querySelectorAll('.switcher-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.layer === mode);
+        });
+    },
+
+    // Changement de couleur des voies ferrées en direct
+    setRailColor(color) {
+        this.railColor = color;
+        const container = this.railLayer ? this.railLayer.getContainer() : null;
+        if (container) {
+            container.className = container.className
+                .replace(/railway-(cyan|amber|emerald)/g, '')
+                .trim();
+            container.classList.add('railway-' + color);
+        }
+
+        // Mettre à jour l'échantillon de la légende
+        const sample = document.getElementById('legendRailSample');
+        if (sample) {
+            const colors = {
+                cyan: '#00d2ff',
+                amber: '#f59e0b',
+                emerald: '#10b981'
+            };
+            sample.style.background = colors[color] || '#00d2ff';
+            sample.style.boxShadow = `0 0 6px ${colors[color] || '#00d2ff'}`;
+        }
+
+        // Mettre à jour l'état actif des pastilles
+        document.querySelectorAll('.color-dot-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.color === color);
+        });
+    },
+
+    bindLayerSwitcherEvents() {
+        const btnDark = document.getElementById('btnLayerDark');
+        const btnSat = document.getElementById('btnLayerSatellite');
+
+        if (btnDark) btnDark.addEventListener('click', () => this.setBaseLayer('dark'));
+        if (btnSat) btnSat.addEventListener('click', () => this.setBaseLayer('satellite'));
+
+        document.querySelectorAll('.color-dot-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const color = e.currentTarget.dataset.color;
+                if (color) this.setRailColor(color);
+            });
+        });
     },
 
     bindEvents() {

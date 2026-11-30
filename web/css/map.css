@@ -52,11 +52,147 @@
 .badge-dot.delayed-high { background: var(--red-cancelled); box-shadow: 0 0 6px var(--red-cancelled); }
 .badge-dot.cancelled { background: #64748b; }
 
-.rail-line-sample {
+/* Sélecteur flottant de couches & coloration des voies */
+.map-layer-switcher {
+    position: absolute;
+    top: 18px;
+    right: 18px;
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    z-index: 999;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+}
+
+.switcher-group {
+    display: flex;
+    background: rgba(30, 41, 59, 0.7);
+    border-radius: 6px;
+    padding: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.switcher-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.2s ease;
+}
+
+.switcher-btn:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.switcher-btn.active {
+    background: var(--sncf-blue);
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 136, 204, 0.4);
+}
+
+.rail-color-picker {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-left: 1px solid var(--border-color);
+    padding-left: 10px;
+}
+
+.picker-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.color-dot-btn {
     width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.color-dot-btn:hover {
+    transform: scale(1.25);
+}
+
+.color-dot-btn.active {
+    border-color: #fff;
+    transform: scale(1.2);
+    box-shadow: 0 0 8px currentColor;
+}
+
+.color-dot-btn.color-cyan { background: #00d2ff; color: #00d2ff; }
+.color-dot-btn.color-amber { background: #f59e0b; color: #f59e0b; }
+.color-dot-btn.color-emerald { background: #10b981; color: #10b981; }
+
+.france-territory-tag {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #93c5fd;
+    background: rgba(30, 58, 138, 0.35);
+    border: 1px solid rgba(59, 130, 246, 0.4);
+    border-radius: 6px;
+    padding: 4px 8px;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+}
+
+/* ==========================================================================
+   Coloration éclatante des voies ferrées (OpenRailwayMap via filtres SVG)
+   ========================================================================== */
+.railway-tiles {
+    pointer-events: none;
+    transition: filter 0.25s ease;
+}
+
+/* 1. Voies ferrées Cyan Électrique */
+.railway-tiles.railway-cyan,
+.railway-tiles.railway-cyan img {
+    filter: url(#rail-filter-cyan);
+    opacity: 0.88;
+}
+
+/* 2. Voies ferrées Ambre TGV */
+.railway-tiles.railway-amber,
+.railway-tiles.railway-amber img {
+    filter: url(#rail-filter-amber);
+    opacity: 0.88;
+}
+
+/* 3. Voies ferrées Vert Émeraude */
+.railway-tiles.railway-emerald,
+.railway-tiles.railway-emerald img {
+    filter: url(#rail-filter-emerald);
+    opacity: 0.88;
+}
+
+.rail-line-sample {
+    width: 18px;
     height: 3px;
-    background: #e2e8f0;
+    background: #00d2ff;
+    box-shadow: 0 0 6px #00d2ff;
     border-radius: 2px;
+    transition: background 0.3s ease, box-shadow 0.3s ease;
 }
 
 /* Tiroir latéral de détail du train sélectionné */
