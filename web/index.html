@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SNCFWeb - Suivi des trains en direct & Horaires de gares</title>
+    
+    <!-- Polices Google Font Inter & Fira Code -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- Leaflet CSS & JS pour la cartographie ferroviaire -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    
+    <!-- Styles de l'application -->
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Barre supérieure de navigation & KPIs -->
+        <header class="app-header">
+            <div class="brand">
+                <div class="brand-logo">
+                    <span class="logo-sncf">SNCF</span><span class="logo-web">web</span>
+                </div>
+                <div class="live-pill">
+                    <span class="pulse-dot"></span>
+                    <span>FLUX DIRECT</span>
+                </div>
+            </div>
+
+            <!-- KPIs Réseau en direct -->
+            <div class="kpi-bar" id="kpiBar">
+                <div class="kpi-item">
+                    <span class="kpi-label">Trains actifs</span>
+                    <span class="kpi-value" id="kpiTotal">--</span>
+                </div>
+                <div class="kpi-item">
+                    <span class="kpi-label">Ponctualité</span>
+                    <span class="kpi-value highlight-green" id="kpiPunctuality">--%</span>
+                </div>
+                <div class="kpi-item">
+                    <span class="kpi-label">Trains retardés</span>
+                    <span class="kpi-value highlight-orange" id="kpiDelayed">--</span>
+                </div>
+                <div class="kpi-item">
+                    <span class="kpi-label">Retard max</span>
+                    <span class="kpi-value highlight-red" id="kpiMaxDelay">-- min</span>
+                </div>
+            </div>
+
+            <!-- Boutons de bascule de vue -->
+            <div class="nav-controls">
+                <div class="view-switch">
+                    <button class="nav-btn active" id="btnViewMap" data-view="map">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
+                        <span>Carte des Rails</span>
+                    </button>
+                    <button class="nav-btn" id="btnViewBoard" data-view="board">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+                        <span>Panneau de Gare</span>
+                    </button>
+                </div>
+                <button class="action-btn" id="btnRefresh" title="Actualiser les données immédiatement">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"></path><path d="M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+                    <span>Actualiser</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Filtres et recherche rapide -->
+        <div class="action-bar">
+            <!-- Recherche de gare avec auto-complétion -->
+            <div class="search-box-wrapper">
+                <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <input type="text" id="stationSearchInput" placeholder="Rechercher une gare en France (ex: Lyon, Bordeaux, Lille, Rennes, Nice...)" autocomplete="off">
+                <button id="btnClearSearch" class="clear-search-btn" style="display:none;">&times;</button>
+                <!-- Liste des résultats d'autocomplétion -->
+                <div id="autocompleteDropdown" class="autocomplete-dropdown"></div>
+            </div>
+
+            <!-- Filtres de types de trains -->
+            <div class="train-filters" id="trainFilters">
+                <span class="filter-title">Type :</span>
+                <button class="filter-chip active" data-type="ALL">Tous</button>
+                <button class="filter-chip" data-type="TGV">TGV / Ouigo</button>
+                <button class="filter-chip" data-type="TER">TER</button>
+                <button class="filter-chip" data-type="INTERCITES">Intercités</button>
+                <button class="filter-chip" data-type="TRANSILIEN">RER / Transilien</button>
+            </div>
+
+            <!-- Gares rapides populaires -->
+            <div class="quick-stations">
+                <span class="filter-title">Gares majeures :</span>
+                <button class="station-chip" data-uic="87686006" data-name="Paris - Gare de Lyon">Paris Lyon</button>
+                <button class="station-chip" data-uic="87391003" data-name="Paris - Montparnasse">Paris Montp.</button>
+                <button class="station-chip" data-uic="87271007" data-name="Paris - Gare du Nord">Paris Nord</button>
+                <button class="station-chip" data-uic="87723197" data-name="Lyon Part-Dieu">Lyon Part-Dieu</button>
+                <button class="station-chip" data-uic="87751008" data-name="Marseille Saint-Charles">Marseille</button>
+                <button class="station-chip" data-uic="87581009" data-name="Bordeaux Saint-Jean">Bordeaux</button>
+                <button class="station-chip" data-uic="87286005" data-name="Lille Flandres">Lille</button>
+                <button class="station-chip" data-uic="87212027" data-name="Strasbourg Ville">Strasbourg</button>
+            </div>
+        </div>
+
+        <!-- Contenu principal -->
+        <main class="main-content">
+            <!-- VUE 1 : CARTE INTERACTIVE -->
+            <section id="mapView" class="view-panel active">
+                <div id="map" class="leaflet-map"></div>
+                
+                <!-- Légende de la carte -->
+                <div class="map-legend">
+                    <div class="legend-header">Légende du réseau</div>
+                    <div class="legend-item"><span class="badge-dot on-time"></span> À l'heure (< 3 min)</div>
+                    <div class="legend-item"><span class="badge-dot delayed-low"></span> Retard modéré (3-15 min)</div>
+                    <div class="legend-item"><span class="badge-dot delayed-high"></span> Retard important (> 15 min)</div>
+                    <div class="legend-item"><span class="badge-dot cancelled"></span> Train Supprimé</div>
+                    <div class="legend-item"><span class="rail-line-sample"></span> Rails (OpenRailwayMap)</div>
+                </div>
+
+                <!-- Tiroir latéral pour détail du train sélectionné -->
+                <aside id="trainDetailsDrawer" class="train-drawer">
+                    <div class="drawer-header">
+                        <div class="drawer-title" id="drawerTrainTitle">Détail du train</div>
+                        <button class="close-drawer-btn" id="btnCloseDrawer">&times;</button>
+                    </div>
+                    <div class="drawer-body" id="drawerBody">
+                        <!-- Rempli dynamiquement en JS -->
+                    </div>
+                </aside>
+            </section>
+
+            <!-- VUE 2 : TABLEAU D'AFFICHAGE DE GARE (DEPARTS / ARRIVEES) -->
+            <section id="boardView" class="view-panel">
+                <div class="station-hero">
+                    <div class="station-hero-info">
+                        <div class="station-meta">
+                            <span class="station-badge">GARE SNCF</span>
+                            <span class="station-uic" id="boardStationUIC">UIC: 87686006</span>
+                        </div>
+                        <h1 class="station-title" id="boardStationName">Paris - Gare de Lyon</h1>
+                    </div>
+                    
+                    <div class="board-clock-wrapper">
+                        <div class="clock-label">Heure locale</div>
+                        <div class="board-clock" id="liveClock">--:--:--</div>
+                        <div class="sync-status" id="boardSyncTime">Mis à jour à l'instant</div>
+                    </div>
+                </div>
+
+                <!-- Onglets Départs / Arrivées -->
+                <div class="board-tabs-wrapper">
+                    <div class="board-tabs">
+                        <button class="board-tab active" id="tabDepartures" data-tab="departures">
+                            <span>DÉPARTS</span>
+                            <span class="tab-count" id="countDepartures">0</span>
+                        </button>
+                        <button class="board-tab" id="tabArrivals" data-tab="arrivals">
+                            <span>ARRIVÉES</span>
+                            <span class="tab-count" id="countArrivals">0</span>
+                        </button>
+                    </div>
+                    <div class="board-refresh-info">
+                        Actualisation auto : <strong>30s</strong>
+                    </div>
+                </div>
+
+                <!-- Tableau de départs / arrivées inspiré des afficheurs de gare -->
+                <div class="board-table-container">
+                    <table class="sncf-board-table">
+                        <thead>
+                            <tr>
+                                <th class="col-time">Heure</th>
+                                <th class="col-train">Train</th>
+                                <th class="col-type">Type</th>
+                                <th class="col-dest" id="thDestination">Destination</th>
+                                <th class="col-track">Voie</th>
+                                <th class="col-status">État / Retard</th>
+                            </tr>
+                        </thead>
+                        <tbody id="boardTableBody">
+                            <tr>
+                                <td colspan="6" class="loading-cell">Chargement des données en direct...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <div class="footer-left">
+                <strong>Projet SNCFWeb</strong> &bull; Données officielles issues de l'Open Data SNCF & SIRI Lite Temps Réel
+            </div>
+            <div class="footer-right">
+                Architecture : Golang Backend &bull; Leaflet & OpenRailwayMap &bull; API SNCF & Train Nomade
+            </div>
+        </footer>
+    </div>
+
+    <!-- Scripts de l'application -->
+    <script src="js/boards.js"></script>
+    <script src="js/map.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,155 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"sncfweb/internal/sncf"
+)
+
+type APIHandlers struct {
+	client  *sncf.APIClient
+	sm      *sncf.StationManager
+	tracker *sncf.TrainTracker
+}
+
+func NewAPIHandlers() *APIHandlers {
+	return &APIHandlers{
+		client:  sncf.NewAPIClient(),
+		sm:      sncf.GetStationManager(),
+		tracker: sncf.GetTrainTracker(),
+	}
+}
+
+// jsonResponse encode et renvoie une réponse JSON avec code HTTP
+func jsonResponse(w http.ResponseWriter, status int, data interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(data)
+}
+
+// HandleStations gère la recherche et la liste des gares
+func (h *APIHandlers) HandleStations(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	query := r.URL.Query().Get("q")
+	limitStr := r.URL.Query().Get("limit")
+	limit := 25
+	if limitStr != "" {
+		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	stations := h.sm.SearchStations(query, limit)
+	jsonResponse(w, http.StatusOK, map[string]interface{}{
+		"query":    query,
+		"total":    len(stations),
+		"stations": stations,
+	})
+}
+
+// HandleStationTimetable renvoie les départs et arrivées en direct d'une gare
+func (h *APIHandlers) HandleStationTimetable(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Extraire le code UIC du chemin: /api/stations/{uic}/timetable
+	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(pathParts) < 3 {
+		jsonResponse(w, http.StatusBadRequest, map[string]string{"error": "Code UIC manquant"})
+		return
+	}
+	uic := pathParts[2]
+
+	timetable, err := h.client.FetchStationTimetable(uic)
+	if err != nil {
+		jsonResponse(w, http.StatusInternalServerError, map[string]string{
+			"error":   "Impossible de récupérer les horaires en direct",
+			"details": err.Error(),
+		})
+		return
+	}
+
+	jsonResponse(w, http.StatusOK, timetable)
+}
+
+// HandleLiveTrains renvoie les trains en direct avec leur position interpolée
+func (h *APIHandlers) HandleLiveTrains(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	productFilter := r.URL.Query().Get("product")
+	limitStr := r.URL.Query().Get("limit")
+	limit := 300 // Par défaut jusqu'à 300 trains pour la carte
+	if limitStr != "" {
+		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	trains := h.tracker.GetLiveTrains(productFilter, limit)
+	stats := h.tracker.GetNetworkStats()
+
+	jsonResponse(w, http.StatusOK, map[string]interface{}{
+		"total":  len(trains),
+		"stats":  stats,
+		"trains": trains,
+	})
+}
+
+// HandleTrainDetails renvoie les informations d'un train par son numéro
+func (h *APIHandlers) HandleTrainDetails(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// /api/trains/{number}
+	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(pathParts) < 3 {
+		jsonResponse(w, http.StatusBadRequest, map[string]string{"error": "Numéro de train manquant"})
+		return
+	}
+	trainNum := pathParts[2]
+
+	train, found := h.tracker.GetTrainByNumber(trainNum)
+	if !found {
+		jsonResponse(w, http.StatusNotFound, map[string]string{"error": "Train non trouvé ou hors circulation"})
+		return
+	}
+
+	jsonResponse(w, http.StatusOK, train)
+}
+
+// HandleStats renvoie les métriques de trafic national
+func (h *APIHandlers) HandleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	stats := h.tracker.GetNetworkStats()
+	jsonResponse(w, http.StatusOK, stats)
+}
+
+// HandleHealth vérifie la bonne santé du serveur
+func (h *APIHandlers) HandleHealth(w http.ResponseWriter, r *http.Request) {
+	jsonResponse(w, http.StatusOK, map[string]string{
+		"status":  "healthy",
+		"service": "sncfweb-backend",
+		"version": "1.0.0",
+	})
+}

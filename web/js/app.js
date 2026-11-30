@@ -1,0 +1,229 @@
+/**
+ * SNCFWeb - app.js
+ * Agent 1 : Orchestrateur principal de l'application frontend
+ */
+
+window.App = {
+    currentView: 'map', // 'map' ou 'board'
+    liveTrains: [],
+    searchDebounce: null,
+
+    init() {
+        console.log('[Agent 1 - Frontend] Initialisation de SNCFWeb...');
+        TrainMap.init();
+        Boards.init();
+        this.bindNavigation();
+        this.bindSearch();
+        this.bindFilters();
+        this.bindQuickStations();
+
+        // Premier chargement des données
+        this.refreshLiveData();
+
+        // Rafraîchissement régulier des trains toutes les 25 secondes
+        setInterval(() => {
+            this.refreshLiveData(true);
+        }, 25000);
+    },
+
+    bindNavigation() {
+        const btnMap = document.getElementById('btnViewMap');
+        const btnBoard = document.getElementById('btnViewBoard');
+        const btnRefresh = document.getElementById('btnRefresh');
+
+        if (btnMap && btnBoard) {
+            btnMap.addEventListener('click', () => this.switchView('map'));
+            btnBoard.addEventListener('click', () => this.switchView('board'));
+        }
+
+        if (btnRefresh) {
+            btnRefresh.addEventListener('click', () => {
+                btnRefresh.classList.add('loading');
+                this.refreshLiveData().then(() => {
+                    setTimeout(() => btnRefresh.classList.remove('loading'), 400);
+                });
+            });
+        }
+    },
+
+    switchView(viewName) {
+        this.currentView = viewName;
+        const btnMap = document.getElementById('btnViewMap');
+        const btnBoard = document.getElementById('btnViewBoard');
+        const viewMap = document.getElementById('mapView');
+        const viewBoard = document.getElementById('boardView');
+
+        if (viewName === 'map') {
+            btnMap.classList.add('active');
+            btnBoard.classList.remove('active');
+            viewMap.classList.add('active');
+            viewBoard.classList.remove('active');
+            // Leaflet nécessite un resize quand le conteneur redevient visible
+            setTimeout(() => {
+                if (TrainMap.map) TrainMap.map.invalidateSize();
+            }, 100);
+        } else {
+            btnBoard.classList.add('active');
+            btnMap.classList.remove('active');
+            viewBoard.classList.add('active');
+            viewMap.classList.remove('active');
+        }
+    },
+
+    bindFilters() {
+        const filterChips = document.querySelectorAll('.filter-chip');
+        filterChips.forEach(chip => {
+            chip.addEventListener('click', () => {
+                filterChips.forEach(c => c.classList.remove('active'));
+                chip.classList.add('active');
+                const type = chip.getAttribute('data-type');
+                TrainMap.setFilter(type);
+                TrainMap.updateTrains(this.liveTrains);
+            });
+        });
+    },
+
+    bindQuickStations() {
+        const stationChips = document.querySelectorAll('.station-chip');
+        stationChips.forEach(chip => {
+            chip.addEventListener('click', () => {
+                const uic = chip.getAttribute('data-uic');
+                const name = chip.getAttribute('data-name');
+                this.selectStation(uic, name);
+            });
+        });
+    },
+
+    bindSearch() {
+        const input = document.getElementById('stationSearchInput');
+        const dropdown = document.getElementById('autocompleteDropdown');
+        const clearBtn = document.getElementById('btnClearSearch');
+
+        if (!input || !dropdown) return;
+
+        input.addEventListener('input', (e) => {
+            const query = e.target.value.trim();
+            if (clearBtn) {
+                clearBtn.style.display = query ? 'block' : 'none';
+            }
+
+            if (this.searchDebounce) clearTimeout(this.searchDebounce);
+            if (query.length < 2) {
+                dropdown.style.display = 'none';
+                return;
+            }
+
+            this.searchDebounce = setTimeout(async () => {
+                try {
+                    const resp = await fetch(`/api/stations?q=${encodeURIComponent(query)}&limit=8`);
+                    if (!resp.ok) return;
+                    const data = await resp.json();
+                    this.renderAutocomplete(data.stations || []);
+                } catch (err) {
+                    console.error('Erreur recherche de gare:', err);
+                }
+            }, 250);
+        });
+
+        if (clearBtn) {
+            clearBtn.addEventListener('click', () => {
+                input.value = '';
+                clearBtn.style.display = 'none';
+                dropdown.style.display = 'none';
+                input.focus();
+            });
+        }
+
+        // Fermer le menu lors d'un clic extérieur
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.search-box-wrapper')) {
+                dropdown.style.display = 'none';
+            }
+        });
+    },
+
+    renderAutocomplete(stations) {
+        const dropdown = document.getElementById('autocompleteDropdown');
+        if (!dropdown) return;
+
+        if (stations.length === 0) {
+            dropdown.innerHTML = `<div style="padding:12px; font-size:12px; color:#94a3b8; text-align:center;">Aucune gare trouvée</div>`;
+            dropdown.style.display = 'block';
+            return;
+        }
+
+        let html = '';
+        stations.forEach(s => {
+            html += `
+                <div class="autocomplete-item" onclick="window.App.selectStation('${s.uic}', '${this.escapeHtml(s.name)}', ${s.lat}, ${s.lon})">
+                    <span class="autocomplete-item-name">${this.escapeHtml(s.name)}</span>
+                    <span class="autocomplete-item-badge">UIC ${s.uic}</span>
+                </div>
+            `;
+        });
+
+        dropdown.innerHTML = html;
+        dropdown.style.display = 'block';
+    },
+
+    selectStation(uic, name, lat, lon) {
+        // Cacher l'autocomplétion
+        const dropdown = document.getElementById('autocompleteDropdown');
+        if (dropdown) dropdown.style.display = 'none';
+
+        // Mettre à jour l'afficheur de gare
+        Boards.loadStationTimetable(uic, name);
+
+        // Si des coordonnées sont présentes, zoomer dessus sur la carte
+        if (lat && lon) {
+            TrainMap.flyToCoords(lat, lon, 13);
+        }
+
+        // Basculer vers la vue panneau pour voir immédiatement les horaires
+        this.switchView('board');
+    },
+
+    async refreshLiveData(silent = false) {
+        try {
+            const resp = await fetch('/api/trains/live');
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+
+            this.liveTrains = data.trains || [];
+            
+            // 1. Mettre à jour la carte ferroviaire
+            TrainMap.updateTrains(this.liveTrains);
+
+            // 2. Mettre à jour les KPIs réseau
+            if (data.stats) {
+                this.updateKPIs(data.stats);
+            }
+        } catch (err) {
+            console.error('Erreur rafraîchissement temps réel:', err);
+        }
+    },
+
+    updateKPIs(stats) {
+        const elTotal = document.getElementById('kpiTotal');
+        const elPunctuality = document.getElementById('kpiPunctuality');
+        const elDelayed = document.getElementById('kpiDelayed');
+        const elMaxDelay = document.getElementById('kpiMaxDelay');
+
+        if (elTotal) elTotal.textContent = stats.total_trains || '--';
+        if (elPunctuality) elPunctuality.textContent = `${stats.punctuality_rate || 0}%`;
+        if (elDelayed) elDelayed.textContent = stats.delayed_trains || '0';
+        if (elMaxDelay) elMaxDelay.textContent = `${stats.max_delay_minutes || 0} min`;
+    },
+
+    escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+};
+
+// Démarrer l'application au chargement de la page
+document.addEventListener('DOMContentLoaded', () => {
+    window.App.init();
+});
