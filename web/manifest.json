@@ -2,24 +2,19 @@
   "name": "VOIE WEB - Trafic Ferroviaire & Horaires en Direct",
   "short_name": "VOIE WEB",
   "description": "Suivi des trains en direct sur les voies ferrées de France et panneaux d'affichage des gares en temps réel.",
-  "start_url": "/",
+  "start_url": "./",
+  "scope": "./",
+  "id": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#070c18",
   "theme_color": "#070c18",
+  "lang": "fr",
   "categories": ["transportation", "travel", "navigation"],
   "icons": [
-    {
-      "src": "icons/icon-192.svg",
-      "sizes": "192x192",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "icons/icon-512.svg",
-      "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

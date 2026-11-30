@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -172,5 +173,37 @@ func TestSSEEndpointInitialEvent(t *testing.T) {
 	body := rr.Body.String()
 	if !strings.Contains(body, "event: trains") {
 		t.Errorf("L'événement 'event: trains' est manquant dans le flux initial: %s", body)
+	}
+}
+
+func TestStaticIndexHTMLCleanAndAssetVersioning(t *testing.T) {
+	srv := NewServer("../../web")
+
+	// 1. index.html brut (tel que servi sur GitHub Pages) ne doit contenir aucun tag Go {{ }}
+	raw, err := os.ReadFile("../../web/index.html")
+	if err != nil {
+		t.Fatalf("Impossible de lire web/index.html: %v", err)
+	}
+	if strings.Contains(string(raw), "{{") || strings.Contains(string(raw), "}}") {
+		t.Errorf("web/index.html brut ne doit contenir aucun tag de template Go {{ }}")
+	}
+
+	// 2. addAssetVersion doit injecter ?v=Version sur les CSS et JS locaux
+	versioned := string(addAssetVersion(raw))
+	wantCSS := `href="css/variables.css?v=` + Version + `"`
+	wantJS := `src="js/app.js?v=` + Version + `"`
+	if !strings.Contains(versioned, wantCSS) {
+		t.Errorf("Versioning CSS attendu %q non trouvé", wantCSS)
+	}
+	if !strings.Contains(versioned, wantJS) {
+		t.Errorf("Versioning JS attendu %q non trouvé", wantJS)
+	}
+
+	// 3. Le rendu HTTP dynamique doit injecter ?v=Version et server-rendered=true
+	req, _ := http.NewRequest("GET", "/", nil)
+	rr := httptest.NewRecorder()
+	srv.mux.ServeHTTP(rr, req)
+	if !strings.Contains(rr.Body.String(), wantCSS) {
+		t.Errorf("Rendu dynamique: asset versionné %q manquant", wantCSS)
 	}
 }

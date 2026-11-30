@@ -5,6 +5,8 @@ on:
     branches:
       - V1.1
       - main
+  schedule:
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -25,6 +27,14 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Refresh SNCF Snapshot
+        run: go run ./cmd/snapshot -out web/data -stations 60 || echo "Snapshot indisponible, conservation des fichiers committés"
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

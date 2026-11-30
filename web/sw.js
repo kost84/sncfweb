@@ -1,108 +1,132 @@
 /**
- * SNCFWeb - sw.js
- * Service Worker PWA : Cache hors-ligne des assets, tuiles cartographiques et fiches horaires
+ * VOIE WEB - sw.js
+ * Service Worker PWA.
+ *  - HTML/JS/CSS/JSON : réseau d'abord, repli sur le cache
+ *  - Tuiles / images / polices locales : cache d'abord, avec plafond FIFO
+ *  - /api/ et flux SSE : jamais interceptés ni mis en cache
+ * Tous les chemins sont relatifs (site servi sous /sncfweb/ sur GitHub Pages).
  */
 
-const CACHE_NAME = 'sncfweb-cache-v1.1.7';
-const STATIC_ASSETS = [
+const CACHE_VERSION = 'v1.2.0';
+const CACHE_NAME = 'voieweb-shell-' + CACHE_VERSION;
+const TILE_CACHE_NAME = 'voieweb-tiles-' + CACHE_VERSION;
+const MAX_TILE_ENTRIES = 300;
+
+// Uniquement des fichiers existants
+const PRECACHE_ASSETS = [
     './',
     './index.html',
+    './css/fonts.css',
     './css/variables.css',
     './css/header.css',
     './css/filters.css',
     './css/map.css',
     './css/board.css',
     './css/responsive.css',
+    './css/banner.css',
+    './vendor/leaflet/leaflet.css',
+    './vendor/leaflet/leaflet.js',
     './js/france_mask.js',
     './js/boards.js',
     './js/map.js',
     './js/app.js',
     './manifest.json',
     './img/logo.jpg',
-    './data/stations.json',
-    './data/trains.json'
+    './icons/icon-192.png',
+    './icons/icon-512.png',
+    './icons/favicon-32.png',
+    './icons/apple-touch-icon.png'
 ];
 
-// Installation : mise en cache du shell applicatif
 self.addEventListener('install', (event) => {
     event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => {
-            console.log('[Service Worker] Pré-mise en cache du shell applicatif...');
-            return cache.addAll(STATIC_ASSETS);
-        }).then(() => self.skipWaiting())
+        caches.open(CACHE_NAME)
+            .then((cache) => Promise.all(
+                PRECACHE_ASSETS.map((url) => cache.add(url).catch(() => null))
+            ))
+            .then(() => self.skipWaiting())
     );
 });
 
-// Activation : nettoyage des anciens caches obsolètes
 self.addEventListener('activate', (event) => {
     event.waitUntil(
-        caches.keys().then((keys) => {
-            return Promise.all(
-                keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-            );
-        }).then(() => self.clients.claim())
+        caches.keys()
+            .then((keys) => Promise.all(
+                keys
+                    .filter((key) => key !== CACHE_NAME && key !== TILE_CACHE_NAME)
+                    .map((key) => caches.delete(key))
+            ))
+            .then(() => self.clients.claim())
     );
 });
 
-// Interception des requêtes réseau
+// Éviction FIFO : les clés d'un cache sont listées par ordre d'insertion
+async function trimCache(cacheName, maxEntries) {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    for (let i = 0; i < keys.length - maxEntries; i++) {
+        await cache.delete(keys[i]);
+    }
+}
+
+function isCacheFirstRequest(request, url) {
+    if (request.destination === 'image' || request.destination === 'font') return true;
+    if (/\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|otf)$/i.test(url.pathname)) return true;
+    return url.hostname.endsWith('tiles.openrailwaymap.org') ||
+           url.hostname.endsWith('arcgisonline.com');
+}
+
+async function cacheFirst(request) {
+    const cache = await caches.open(TILE_CACHE_NAME);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (response && (response.status === 200 || response.type === 'opaque')) {
+        await cache.put(request, response.clone());
+        trimCache(TILE_CACHE_NAME, MAX_TILE_ENTRIES);
+    }
+    return response;
+}
+
+async function networkFirst(request, url) {
+    const cache = await caches.open(CACHE_NAME);
+    // Normaliser la clé des JSON de données (/data/*.json?t=...) sans query pour le mode hors ligne
+    const isDataJSON = url.origin === self.location.origin && /(^|\/)data\/[^/]+\.json$/.test(url.pathname);
+    const cacheKey = isDataJSON ? (url.origin + url.pathname) : request;
+
+    try {
+        const response = await fetch(request);
+        if (response && response.status === 200) {
+            cache.put(cacheKey, response.clone());
+        }
+        return response;
+    } catch (err) {
+        const cached = await cache.match(cacheKey);
+        if (cached) return cached;
+        if (request.mode === 'navigate') {
+            const shell = await cache.match('./index.html');
+            if (shell) return shell;
+        }
+        throw err;
+    }
+}
+
 self.addEventListener('fetch', (event) => {
-    const url = new URL(event.request.url);
+    const request = event.request;
+    if (request.method !== 'GET') return;
 
-    // 1. Ne JAMAIS intercepter ni cacher le flux temps réel SSE (Server-Sent Events)
-    if (url.pathname === '/api/trains/stream') {
+    const url = new URL(request.url);
+
+    // API et SSE : jamais de cache
+    if (url.origin === self.location.origin && /(^|\/)api\//.test(url.pathname)) return;
+    if (request.headers.get('accept') === 'text/event-stream') return;
+
+    if (isCacheFirstRequest(request, url)) {
+        event.respondWith(cacheFirst(request));
         return;
     }
 
-    // 2. Tuiles cartographiques (OpenRailwayMap, Esri, Google Satellite) : Cache-First
-    const isMapTile = url.hostname.includes('tiles.openrailwaymap.org') ||
-                      url.hostname.includes('arcgisonline.com') ||
-                      url.hostname.includes('google.com');
-
-    if (isMapTile) {
-        event.respondWith(
-            caches.open(CACHE_NAME).then((cache) => {
-                return cache.match(event.request).then((cachedResponse) => {
-                    if (cachedResponse) return cachedResponse;
-
-                    return fetch(event.request).then((networkResponse) => {
-                        if (networkResponse && networkResponse.status === 200) {
-                            cache.put(event.request, networkResponse.clone());
-                        }
-                        return networkResponse;
-                    }).catch(() => cachedResponse);
-                });
-            })
-        );
-        return;
+    if (url.origin === self.location.origin) {
+        event.respondWith(networkFirst(request, url));
     }
-
-    // 3. API SNCF (Gares, Horaires) : Network-First avec repli sur cache si hors-ligne
-    if (url.pathname.startsWith('/api/')) {
-        event.respondWith(
-            fetch(event.request).then((networkResponse) => {
-                if (networkResponse && networkResponse.status === 200) {
-                    const responseClone = networkResponse.clone();
-                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
-                }
-                return networkResponse;
-            }).catch(() => {
-                return caches.match(event.request);
-            })
-        );
-        return;
-    }
-
-    // 4. Shell Applicatif (HTML, CSS, JS) : Stale-While-Revalidate
-    event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-            const fetchPromise = fetch(event.request).then((networkResponse) => {
-                if (networkResponse && networkResponse.status === 200) {
-                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, networkResponse.clone()));
-                }
-                return networkResponse;
-            }).catch(() => cachedResponse);
-
-            return cachedResponse || fetchPromise;
-        })
-    );
 });

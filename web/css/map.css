@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SNCFWeb - Carte ferroviaire, Légende & Tiroir de train
+   VOIE WEB - Carte ferroviaire, Légende & Tiroir de train
    ========================================================================== */
 
 .leaflet-map {
@@ -80,11 +80,26 @@
 .badge-dot.delayed-high { background: #ef4444; }
 .badge-dot.cancelled { background: #ef4444; }
 
-/* Sélecteur flottant de couches cartographiques */
-.map-layer-switcher {
+/* Conteneur empilé en haut à gauche : évite tout chevauchement */
+.map-top-left-controls {
     position: absolute;
-    top: 18px;
-    left: 18px;
+    top: 14px;
+    left: 14px;
+    z-index: 999;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.map-top-left-controls > * {
+    pointer-events: auto;
+}
+
+/* Sélecteur de couches cartographiques */
+.map-layer-switcher {
+    position: static;
     background: rgba(15, 23, 42, 0.92);
     backdrop-filter: blur(12px);
     border: 1px solid var(--border-color);
@@ -93,7 +108,6 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    z-index: 999;
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
 }
 
@@ -126,9 +140,9 @@
 }
 
 .switcher-btn.active {
-    background: var(--sncf-blue);
+    background: var(--brand-blue);
     color: #fff;
-    box-shadow: 0 2px 8px rgba(0, 136, 204, 0.4);
+    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.4);
 }
 
 /* ==========================================================================
@@ -149,7 +163,7 @@
 
 .rail-line-sample.rail-lgv {
     height: 4px;
-    background: #e11d48;
+    background: #ff1a1a;
 }
 
 .rail-line-sample.rail-main {
@@ -283,7 +297,7 @@
 
 .progress-fill {
     height: 100%;
-    background: linear-gradient(90deg, #38bdf8, var(--green-ontime));
+    background: linear-gradient(90deg, #38bdf8, var(--status-ontime));
     border-radius: 3px;
     transition: width 0.5s ease;
 }
@@ -352,7 +366,7 @@
 .popup-btn-link {
     display: inline-block;
     margin-top: 8px;
-    background: var(--sncf-blue);
+    background: var(--brand-blue);
     color: #ffffff !important;
     padding: 6px 12px;
     border-radius: 4px;
@@ -411,3 +425,53 @@
     background: #0ea5e9;
     box-shadow: 0 0 6px #0ea5e9;
 }
+
+/* Recherche de train par numero */
+.train-search-box {
+    position: static;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(12, 20, 36, 0.92);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--voie-amber-border);
+    border-radius: 8px;
+    padding: 4px 6px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+.train-search-input {
+    width: 132px;
+    background: var(--bg-dark);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+}
+.train-search-input:focus-visible, .train-search-btn:focus-visible, .legend-toggle:focus-visible {
+    outline: 2px solid var(--voie-amber);
+    outline-offset: 1px;
+}
+.train-search-btn {
+    background: var(--voie-amber);
+    color: #0c1424;
+    border: 0;
+    border-radius: 6px;
+    padding: 6px 9px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.train-search-btn:hover {
+    filter: brightness(1.08);
+}
+.train-search-msg { font-size: 11px; color: var(--status-cancelled); }
+.train-search-msg:empty { display: none; }
+
+/* Legende repliable */
+.legend-toggle { cursor: pointer; user-select: none; }
+.legend-toggle::after { content: ' \25BE'; }
+.map-legend.rails-collapsed .legend-toggle::after { content: ' \25B8'; }
+.map-legend.rails-collapsed .legend-toggle ~ .legend-item { display: none; }

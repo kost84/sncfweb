@@ -1,0 +1,399 @@
+"""
+Vérification E2E locale sans dépendance externe (Python 3 stdlib + Chrome DevTools Protocol).
+Usage: python tests/e2e/verify_headless.py
+"""
+
+import base64
+import functools
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+WEB_DIR = os.path.join(ROOT_DIR, "web")
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def find_browser():
+    candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chrome"),
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    raise RuntimeError("Aucun navigateur Chrome/Chromium/Edge trouvé")
+
+
+class CDPClient:
+    """Client WebSocket minimal RFC 6455 pour Chrome DevTools Protocol (stdlib pure)."""
+
+    def __init__(self, ws_url):
+        assert ws_url.startswith("ws://"), ws_url
+        rest = ws_url[5:]
+        host_port, path = rest.split("/", 1)
+        path = "/" + path
+        host, port = host_port.split(":")
+        self.sock = socket.create_connection((host, int(port)), timeout=20)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host_port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            buf += self.sock.recv(4096)
+        assert b"101 " in buf.split(b"\r\n", 1)[0], f"Handshake WS échoué: {buf[:200]}"
+        self.buf = buf.split(b"\r\n\r\n", 1)[1]
+        self.msg_id = 0
+        self.events = []
+
+    def _recv_exact(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError("WebSocket fermé")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _recv_frame(self):
+        while True:
+            b1, b2 = self._recv_exact(2)
+            opcode = b1 & 0x0F
+            masked = (b2 & 0x80) != 0
+            length = b2 & 0x7F
+            if length == 126:
+                length = int.from_bytes(self._recv_exact(2), "big")
+            elif length == 127:
+                length = int.from_bytes(self._recv_exact(8), "big")
+            mask = self._recv_exact(4) if masked else b""
+            payload = self._recv_exact(length)
+            if masked:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                raise EOFError("WebSocket close")
+            if opcode == 0x9:  # ping -> pong
+                self._send_raw(payload, opcode=0xA)
+                continue
+            return json.loads(payload.decode("utf-8"))
+
+    def _send_raw(self, data: bytes, opcode=0x1):
+        mask = os.urandom(4)
+        header = bytearray([0x80 | opcode])
+        n = len(data)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 65536:
+            header.append(0x80 | 126)
+            header.extend(n.to_bytes(2, "big"))
+        else:
+            header.append(0x80 | 127)
+            header.extend(n.to_bytes(8, "big"))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        self.sock.sendall(bytes(header) + masked)
+
+    def call(self, method, params=None):
+        self.msg_id += 1
+        cid = self.msg_id
+        msg = json.dumps({"id": cid, "method": method, "params": params or {}}).encode()
+        self._send_raw(msg)
+        while True:
+            frame = self._recv_frame()
+            if frame.get("id") == cid:
+                if "error" in frame:
+                    raise RuntimeError(f"CDP {method} error: {frame['error']}")
+                return frame.get("result", {})
+            self.events.append(frame)
+
+    def drain_events(self, timeout=0.2):
+        self.sock.settimeout(timeout)
+        try:
+            while True:
+                self.events.append(self._recv_frame())
+        except (socket.timeout, TimeoutError, EOFError):
+            pass
+        finally:
+            self.sock.settimeout(20)
+
+    def eval_js(self, expr):
+        res = self.call("Runtime.evaluate", {
+            "expression": expr,
+            "returnByValue": True,
+            "awaitPromise": True,
+        })
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"JS exception: {json.dumps(res['exceptionDetails'])}")
+        return res.get("result", {}).get("value")
+
+    def close(self):
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def wait_http(url, timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as r:
+                if r.status == 200:
+                    return r.read().decode("utf-8", "ignore")
+        except Exception:
+            time.sleep(0.3)
+    raise RuntimeError(f"Timeout HTTP sur {url}")
+
+
+def wait_js(cdp, expr, timeout=20, desc="condition"):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if cdp.eval_js(expr):
+            return
+        time.sleep(0.25)
+    cdp.drain_events()
+    errs = [
+        ev.get("params")
+        for ev in cdp.events
+        if ev.get("method") in ("Runtime.exceptionThrown", "Runtime.consoleAPICalled")
+    ]
+    raise AssertionError(f"Timeout en attente de: {desc} | console/exceptions: {errs[:10]}")
+
+
+def main():
+    go_port = free_port()
+    static_port = free_port()
+    cdp_port = free_port()
+    tmp_dir = tempfile.mkdtemp(prefix="voieweb_e2e_")
+    bin_path = os.path.join(ROOT_DIR, "sncfweb.exe" if os.name == "nt" else "sncfweb")
+    if not os.path.exists(bin_path):
+        bin_path = os.path.join(tmp_dir, "sncfweb_test.exe" if os.name == "nt" else "sncfweb_test")
+        print("[E2E] Compilation du binaire de test...")
+        subprocess.check_call(["go", "build", "-o", bin_path, "."], cwd=ROOT_DIR)
+
+    # Serveur statique simulant GitHub Pages
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=WEB_DIR)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", static_port), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    env = os.environ.copy()
+    env["PORT"] = str(go_port)
+    srv_proc = subprocess.Popen([bin_path], cwd=ROOT_DIR, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    chrome_proc = None
+    cdp = None
+
+    try:
+        print(f"[E2E] Attente serveur Go sur 127.0.0.1:{go_port}...")
+        wait_http(f"http://127.0.0.1:{go_port}/api/health", timeout=25)
+        for _ in range(40):
+            raw = wait_http(f"http://127.0.0.1:{go_port}/api/trains/live?limit=5", timeout=5)
+            if json.loads(raw).get("trains"):
+                break
+            time.sleep(0.5)
+
+        browser = find_browser()
+        chrome_proc = subprocess.Popen([
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--remote-debugging-port={cdp_port}",
+            f"--user-data-dir={os.path.join(tmp_dir, 'profile')}",
+            "--window-size=1366,900",
+            "about:blank",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        targets_raw = wait_http(f"http://127.0.0.1:{cdp_port}/json/list", timeout=15)
+        ws_url = json.loads(targets_raw)[0]["webSocketDebuggerUrl"]
+        cdp = CDPClient(ws_url)
+
+        cdp.call("Page.enable")
+        cdp.call("Runtime.enable")
+        cdp.call("Network.enable")
+
+        base_url = f"http://127.0.0.1:{go_port}"
+        print(f"[E2E] Navigation sur {base_url}/ ...")
+        cdp.call("Page.navigate", {"url": f"{base_url}/"})
+        wait_js(cdp, "document.readyState === 'complete' && window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0", timeout=20, desc="TrainMap.allTrains > 0")
+        time.sleep(0.8)
+        cdp.drain_events()
+
+        # Vérification des requêtes & erreurs console
+        console_errors = []
+        external_bad = []
+        failed_local = []
+        for ev in cdp.events:
+            m = ev.get("method")
+            p = ev.get("params", {})
+            if m == "Runtime.exceptionThrown":
+                console_errors.append(str(p.get("exceptionDetails", {}).get("text")))
+            elif m == "Runtime.consoleAPICalled" and p.get("type") == "error":
+                console_errors.append(" ".join(str(a.get("value", a.get("description", ""))) for a in p.get("args", [])))
+            elif m == "Network.requestWillBeSent":
+                u = p.get("request", {}).get("url", "")
+                if any(bad in u for bad in ("unpkg.com", "fonts.googleapis.com", "fonts.gstatic.com", "mt0.google.com", "mt1.google.com")):
+                    external_bad.append(u)
+            elif m == "Network.responseReceived":
+                r = p.get("response", {})
+                u = r.get("url", "")
+                if u.startswith(base_url) and r.get("status", 200) >= 400:
+                    failed_local.append(f"{r.get('status')} {u}")
+
+        assert not console_errors, f"Erreurs console JS: {console_errors}"
+        assert not external_bad, f"Dépendances externes interdites détectées: {external_bad}"
+        assert not failed_local, f"Requêtes locales en erreur: {failed_local}"
+
+        # Assertion 1 : Canvas + non-chevauchement contrôles carte
+        metrics = cdp.eval_js("""(() => {
+            const canvases = document.querySelectorAll('.leaflet-pane canvas').length;
+            const sw = document.querySelector('.map-layer-switcher').getBoundingClientRect();
+            const sb = document.getElementById('trainSearchBox').getBoundingClientRect();
+            const overlap = !(sw.bottom <= sb.top || sb.bottom <= sw.top || sw.right <= sb.left || sb.right <= sw.left);
+            const hasLeaflet = typeof L !== 'undefined' && !!document.querySelector('.leaflet-container');
+            return { canvases, overlap, hasLeaflet, trains: window.TrainMap.allTrains.length };
+        })()""")
+        assert metrics["hasLeaflet"] and metrics["canvases"] >= 2, f"Canvas/Leaflet KO: {metrics}"
+        assert not metrics["overlap"], f"Chevauchement détecté entre switcher et recherche train: {metrics}"
+        print(f"[E2E] OK Desktop Leaflet + {metrics['canvases']} Canvas + {metrics['trains']} trains")
+
+        # Assertion 2 : Recherche train + Escape
+        train_ok = cdp.eval_js("""(() => {
+            const n = String(window.TrainMap.allTrains[0].train_number);
+            const input = document.getElementById('trainSearchInput');
+            input.value = n;
+            document.getElementById('trainSearchBox').dispatchEvent(new Event('submit', { cancelable: true }));
+            const vis = getComputedStyle(document.getElementById('trainDetailsDrawer')).display !== 'none';
+            const title = document.getElementById('drawerTrainTitle').textContent;
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            const closed = getComputedStyle(document.getElementById('trainDetailsDrawer')).display === 'none';
+            return { n, vis, title, closed };
+        })()""")
+        assert train_ok["vis"] and train_ok["n"] in train_ok["title"] and train_ok["closed"], f"Recherche train / Escape KO: {train_ok}"
+        print(f"[E2E] OK Recherche train {train_ok['n']} + Escape")
+
+        # Assertion 3 : Bascule Satellite Esri + Légende repliable
+        sat_ok = cdp.eval_js("""(() => {
+            document.getElementById('btnLayerSatellite').click();
+            const isEsri = window.TrainMap.map.hasLayer(window.TrainMap.satelliteLayer) &&
+                           window.TrainMap.satelliteLayer._url.includes('arcgisonline.com');
+            document.getElementById('btnLayerDark').click();
+            const tg = document.querySelector('.legend-toggle');
+            tg.click();
+            const c1 = tg.getAttribute('aria-expanded') === 'false';
+            tg.click();
+            const c2 = tg.getAttribute('aria-expanded') === 'true';
+            return { isEsri, c1, c2 };
+        })()""")
+        assert sat_ok["isEsri"] and sat_ok["c1"] and sat_ok["c2"], f"Satellite / légende KO: {sat_ok}"
+        print("[E2E] OK Satellite Esri + Légende repliable")
+
+        # Assertion 4 : Favoris + persistance localStorage
+        cdp.eval_js("""(() => {
+            document.getElementById('btnViewBoard').click();
+            document.getElementById('btnToggleFavorite').click();
+        })()""")
+        fav_before = cdp.eval_js("JSON.parse(localStorage.getItem('voieweb_favorite_stations') || '[]').length")
+        assert fav_before == 1, f"Favori non enregistré: {fav_before}"
+        cdp.call("Page.reload", {"ignoreCache": True})
+        wait_js(cdp, "document.readyState === 'complete' && document.querySelectorAll('.fav-chip').length === 1", timeout=15, desc="Persistance favori après reload")
+        print("[E2E] OK Favoris persistés en localStorage")
+
+        # Assertion 5 : État hors ligne
+        cdp.call("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
+        off_state = cdp.eval_js("""(() => {
+            window.dispatchEvent(new Event('offline'));
+            return {
+                hidden: document.getElementById('offlineBanner').hidden,
+                pill: document.getElementById('livePillText').textContent.trim()
+            };
+        })()""")
+        assert off_state["hidden"] is False and off_state["pill"] == "HORS LIGNE", f"Mode hors ligne KO: {off_state}"
+        cdp.call("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+        on_state = cdp.eval_js("""(() => {
+            window.dispatchEvent(new Event('online'));
+            return document.getElementById('offlineBanner').hidden;
+        })()""")
+        assert on_state is True, "Bannière hors ligne non masquée au retour réseau"
+        print("[E2E] OK Indicateur hors ligne / retour en ligne")
+
+        # Assertion 6 : Mobile 375x812 sans débordement ni chevauchement
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 812, "deviceScaleFactor": 2, "mobile": True})
+        time.sleep(0.3)
+        mob = cdp.eval_js("""(() => {
+            document.getElementById('btnViewMap').click();
+            const sw = document.documentElement.scrollWidth;
+            const cw = document.documentElement.clientWidth;
+            const lsw = document.querySelector('.map-layer-switcher').getBoundingClientRect();
+            const sb = document.getElementById('trainSearchBox').getBoundingClientRect();
+            const overlap = !(lsw.bottom <= sb.top || sb.bottom <= lsw.top || lsw.right <= sb.left || sb.right <= lsw.left);
+            const offenders = Array.from(document.querySelectorAll('body *')).filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && r.right > cw + 1;
+            }).slice(0, 6).map(el => ({ tag: el.tagName, id: el.id, cls: el.className, right: Math.round(el.getBoundingClientRect().right) }));
+            return { sw, cw, overlap, offenders };
+        })()""")
+        assert mob["sw"] <= mob["cw"] and not mob["overlap"], f"Mobile 375x812 KO: {mob}"
+        cdp.call("Emulation.clearDeviceMetricsOverride")
+        print("[E2E] OK Viewport mobile 375x812 sans overflow ni chevauchement")
+
+        # Assertion 7 : Mode statique brut (sans {{) & simulation #demoBanner GitHub Pages
+        with open(os.path.join(WEB_DIR, "index.html"), "r", encoding="utf-8") as f:
+            raw_html = f.read()
+        assert "{{" not in raw_html and "}}" not in raw_html, "Tags {{ }} encore présents dans web/index.html !"
+
+        cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
+        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap)", timeout=15, desc="Chargement statique brut")
+        cdp.eval_js("window.App.isStaticHost = true; window.App.refreshLiveData(); window.Boards.loadStationTimetable('87686006', 'Paris - Gare de Lyon');")
+        wait_js(cdp, "Boolean(!document.getElementById('demoBanner').hidden && window.TrainMap.allTrains.length > 0 && document.querySelectorAll('#boardTableBody .board-row').length > 0)", timeout=15, desc="Chargement snapshot statique")
+        demo_txt = cdp.eval_js("document.getElementById('demoBanner').textContent")
+        assert "Mode démo" in demo_txt and "données SNCF" in demo_txt, f"Bannière démo inattendue: {demo_txt}"
+        print(f"[E2E] OK Mode statique (GitHub Pages) + bandeau + vrais horaires snapshot: {demo_txt}")
+
+        print("\n>>> TOUS LES TESTS E2E HEADLESS SONT PASSÉS <<<")
+    finally:
+        if cdp:
+            cdp.close()
+        if chrome_proc:
+            chrome_proc.terminate()
+            try:
+                chrome_proc.wait(timeout=5)
+            except Exception:
+                chrome_proc.kill()
+        if srv_proc:
+            srv_proc.terminate()
+            try:
+                srv_proc.wait(timeout=5)
+            except Exception:
+                srv_proc.kill()
+        httpd.shutdown()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

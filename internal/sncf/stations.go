@@ -375,8 +375,20 @@ func (sm *StationManager) rebuildList() {
 	sm.byName = list
 }
 
-// fetchSNCFStationsAsync télécharge l'annuaire complet de l'OpenData SNCF (dataset gares-de-voyageurs)
+// fetchSNCFStationsAsync télécharge l'annuaire complet de l'OpenData SNCF puis le maintient à jour périodiquement.
 func (sm *StationManager) fetchSNCFStationsAsync() {
+	for {
+		loaded := sm.refreshSNCFStationsOnce()
+		wait := 24 * time.Hour
+		if loaded < 500 {
+			wait = 5 * time.Minute
+		}
+		time.Sleep(wait)
+	}
+}
+
+// refreshSNCFStationsOnce interroge l'OpenData SNCF (gares-de-voyageurs) sans effacer les gares existantes en cas d'échec.
+func (sm *StationManager) refreshSNCFStationsOnce() int {
 	client := &http.Client{Timeout: 20 * time.Second}
 	offset := 0
 	limit := 100
@@ -481,4 +493,5 @@ func (sm *StationManager) fetchSNCFStationsAsync() {
 	count := len(sm.stations)
 	sm.mu.RUnlock()
 	log.Printf("[Agent 3 - SNCF API] Annuaire des gares initialisé avec succès : %d gares référencées en France.", count)
+	return totalLoaded
 }

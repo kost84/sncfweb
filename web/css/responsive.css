@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SNCFWeb - Adaptations Responsives (Mobile, Tablette, Desktop)
+   VOIE WEB - Adaptations Responsives (Mobile, Tablette, Desktop)
    ========================================================================== */
 
 @media (max-width: 1024px) {
@@ -18,6 +18,11 @@
 }
 
 @media (max-width: 768px) {
+    .app-header, .action-bar {
+        max-width: 100%;
+        overflow-x: hidden;
+    }
+
     .app-header {
         flex-direction: column;
         align-items: stretch;
@@ -30,12 +35,25 @@
     }
 
     .kpi-bar {
-        justify-content: space-around;
+        gap: 10px;
+        padding: 5px 8px;
+        justify-content: flex-start;
         overflow-x: auto;
+        max-width: 100%;
+        min-width: 0;
     }
 
     .nav-controls {
         justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    .nav-btn, .action-btn {
+        padding: 5px 9px;
+        font-size: 12px;
     }
 
     .action-bar {
@@ -45,13 +63,26 @@
     }
 
     .search-box-wrapper {
+        min-width: 0;
+        width: 100%;
         max-width: 100%;
-        min-width: 100%;
     }
 
     .train-filters {
         overflow-x: auto;
+        max-width: 100%;
+        min-width: 0;
         padding-bottom: 4px;
+    }
+
+    .filter-chip {
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .favorite-stations {
+        max-width: 100%;
+        min-width: 0;
     }
 
     .train-drawer {
@@ -84,10 +115,42 @@
         display: none;
     }
 
+    .board-table-container {
+        overflow-x: auto;
+    }
+
+    .map-top-left-controls {
+        top: 8px;
+        left: 8px;
+        max-width: calc(100% - 16px);
+    }
+
     .map-layer-switcher {
-        top: 10px;
-        left: 10px;
+        flex-wrap: wrap;
+        gap: 6px;
         padding: 5px 8px;
-        gap: 8px;
+    }
+
+    .switcher-btn {
+        padding: 5px 8px;
+        font-size: 11px;
+    }
+
+    .map-legend {
+        bottom: 10px;
+        left: 8px;
+        padding: 8px 10px;
+        font-size: 11px;
+        max-width: calc(100% - 62px);
+    }
+
+    .app-footer {
+        justify-content: center;
+        padding: 6px 10px;
+        text-align: center;
+    }
+
+    .app-footer .footer-right {
+        display: none;
     }
 }

@@ -44,6 +44,8 @@ func GetTrainTracker() *TrainTracker {
 			cachedTrains: make([]TrainLivePosition, 0),
 			subs:         make(map[chan SSEEventPayload]struct{}),
 		}
+		// Préchargement non bloquant du graphe réel SNCF Réseau (RFN)
+		startRailNetworkLoad()
 		// Premier rafraîchissement
 		go trackerInstance.startBackgroundSync()
 	})
@@ -961,6 +963,10 @@ func shortestRailPath(start, goal string) []string {
 
 // findRailCorridorWaypoints identifie les points de passage ferroviaires réels le long des axes majeurs de France
 func findRailCorridorWaypoints(orig, dest Station) [][2]float64 {
+	if real := realRailWaypoints(orig, dest); len(real) >= 2 {
+		return real
+	}
+
 	origNode := identifyRailNode(orig)
 	destNode := identifyRailNode(dest)
 	if origNode == "" || destNode == "" {

@@ -4,16 +4,28 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"html/template"
+	"html"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"sncfweb/internal/sncf"
 )
+
+// Version est l'unique source de vérité du versioning des assets (?v=...) et de app_version.
+// Elle est injectée par le serveur dans index.html au rendu (voir addAssetVersion).
+const Version = "1.2.0"
+
+var assetRe = regexp.MustCompile(`((?:css|js)/[A-Za-z0-9_.\-]+\.(?:css|js))(")`)
+
+// addAssetVersion ajoute ?v=Version aux assets locaux css/js d'une page HTML.
+func addAssetVersion(html []byte) []byte {
+	return assetRe.ReplaceAll(html, []byte("${1}?v="+Version+"${2}"))
+}
 
 // DynamicPageData encapsule les variables injectées dynamiquement dans index.html
 type DynamicPageData struct {
@@ -24,7 +36,7 @@ type DynamicPageData struct {
 	ServerTime      string
 	ServerDate      string
 	AppVersion      string
-	InitialDataJSON template.JS
+	InitialDataJSON string
 }
 
 // Server encapsule le serveur HTTP
@@ -90,13 +102,13 @@ func (s *Server) setupRoutes() {
 	})
 }
 
-// renderDynamicHTML pré-calcule et injecte les données temps réel dans index.html
+// renderDynamicHTML pré-calcule et injecte les données temps réel dans index.html (sans tags {{ }} dans le HTML source)
 func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
-	tmplPath := filepath.Join(s.staticPath, "index.html")
+	indexPath := filepath.Join(s.staticPath, "index.html")
 
-	tmpl, err := template.ParseFiles(tmplPath)
+	rawHTML, err := os.ReadFile(indexPath)
 	if err != nil {
-		log.Printf("[Agent 2 - Server] Erreur parsing template dynamique %s: %v", tmplPath, err)
+		log.Printf("[Agent 2 - Server] Erreur lecture index.html %s: %v", indexPath, err)
 		http.Error(w, "Erreur interne du serveur lors du rendu dynamique", http.StatusInternalServerError)
 		return
 	}
@@ -127,29 +139,35 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 		"server_date":  serverDate,
 		"station_name": stationName,
 		"station_uic":  stationUIC,
-		"app_version":  "2.5.0-dynamic",
+		"app_version":  Version,
 	}
 
 	rawJSON, _ := json.Marshal(payload)
+	safeJSON := strings.ReplaceAll(string(rawJSON), "</", "<\\/")
 
-	pageData := DynamicPageData{
-		Title:           title,
-		StationName:     stationName,
-		StationUIC:      stationUIC,
-		Stats:           stats,
-		ServerTime:      serverTime,
-		ServerDate:      serverDate,
-		AppVersion:      "2.5.0-dynamic",
-		InitialDataJSON: template.JS(rawJSON),
+	doc := string(rawHTML)
+	doc = strings.Replace(doc, `name="server-rendered" content="false"`, `name="server-rendered" content="true"`, 1)
+	doc = strings.Replace(doc, `name="server-timestamp" content=""`, fmt.Sprintf(`name="server-timestamp" content="%s"`, html.EscapeString(serverTime)), 1)
+	doc = strings.Replace(doc, `<title>VOIE WEB - Suivi des trains en direct &amp; Horaires de gares</title>`, fmt.Sprintf(`<title>%s</title>`, html.EscapeString(title)), 1)
+
+	if stats.TotalTrains > 0 {
+		doc = strings.Replace(doc, `id="kpiTotal">--</span>`, fmt.Sprintf(`id="kpiTotal">%d</span>`, stats.TotalTrains), 1)
+		doc = strings.Replace(doc, `id="kpiPunctuality">--%</span>`, fmt.Sprintf(`id="kpiPunctuality">%.1f%%</span>`, stats.PunctualityRate), 1)
+		doc = strings.Replace(doc, `id="kpiDelayed">--</span>`, fmt.Sprintf(`id="kpiDelayed">%d</span>`, stats.DelayedTrains), 1)
+		doc = strings.Replace(doc, `id="kpiMaxDelay">0 min</span>`, fmt.Sprintf(`id="kpiMaxDelay">%d min</span>`, stats.MaxDelayMinutes), 1)
 	}
+
+	doc = strings.Replace(
+		doc,
+		`<script id="server-initial-data" type="application/json">{}</script>`,
+		fmt.Sprintf(`<script id="server-initial-data" type="application/json">%s</script>`, safeJSON),
+		1,
+	)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Powered-By", "Golang Dynamic Server (html/template)")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-
-	if err := tmpl.Execute(w, pageData); err != nil {
-		log.Printf("[Agent 2 - Server] Erreur exécution template: %v", err)
-	}
+	_, _ = w.Write(addAssetVersion([]byte(doc)))
 }
 
 // Start lance le serveur sur le port spécifié

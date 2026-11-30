@@ -30,6 +30,10 @@ const TrainMap = {
     lastAnimTime: null,
     animFrameId: null,
     cullDebounce: null,
+    isSnapshotMode: false,
+    MAX_DRIFT_LIVE_SEC: 25.0,       // SSE actif : suivi précis, resynchronisé à chaque paquet
+    MAX_DRIFT_SNAPSHOT_SEC: 900.0,  // Mode statique/snapshot : extrapolation jusqu'à 15 min
+    MAX_PROGRESS: 0.97,             // Les trains s'arrêtent à destination
 
     // Frontières de la France métropolitaine et Corse
     FRANCE_BOUNDS: L.latLngBounds(
@@ -85,11 +89,11 @@ const TrainMap = {
             keepBuffer: 6
         });
 
-        // B. Vue Satellite haute définition (Google Satellite / Imagerie)
-        this.satelliteLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
-            attribution: 'Imagerie &copy; Google Satellite / Esri World Imagery',
-            subdomains: ['0', '1', '2', '3'],
-            maxZoom: 20,
+        // B. Vue Satellite haute définition (Esri World Imagery)
+        this.satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+            maxNativeZoom: 19,
+            maxZoom: 18,
             updateWhenIdle: true,
             keepBuffer: 6
         });
@@ -109,14 +113,16 @@ const TrainMap = {
 
         // 5. Voies ferrées (OpenRailwayMap - rendu sobre et lisible : LGV/TGV, Intercités, TER, périurbaines)
         this.railLayer = L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', {
-            attribution: 'Voies ferrées &copy; <a href="https://www.openrailwaymap.org">OpenRailwayMap</a>',
+            attribution: 'Voies ferrées &copy; <a href="https://www.openrailwaymap.org">OpenRailwayMap</a> (<a href="https://www.openstreetmap.org/copyright">OSM</a>)',
             bounds: this.FRANCE_BOUNDS, // Ne charge aucune voie ferrée hors de France
+            maxNativeZoom: 16,
             maxZoom: 18,
             opacity: 0.68,
             pane: 'railPane',
             className: 'railway-tiles',
             updateWhenIdle: true,
-            keepBuffer: 6
+            updateWhenZooming: false,
+            keepBuffer: 2
         }).addTo(this.map);
 
         // Initialisation du renderer Canvas 2D haute performance (GPU avec padding élargi)
@@ -129,6 +135,8 @@ const TrainMap = {
 
         this.bindEvents();
         this.bindLayerSwitcherEvents();
+        this.createSearchControl();
+        this.initLegendToggle();
         this.loadMajorStations();
         this.startMovementAnimation();
     },
@@ -177,8 +185,10 @@ const TrainMap = {
         }
 
         // Mettre à jour les boutons d'interface
-        document.querySelectorAll('.switcher-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.layer === mode);
+        document.querySelectorAll('.switcher-btn[data-layer]').forEach(btn => {
+            const active = btn.dataset.layer === mode;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
         });
     },
 
@@ -194,8 +204,14 @@ const TrainMap = {
         // Mettre à jour les boutons d'interface
         const btnCanvas = document.getElementById('btnEngineCanvas');
         const btnDOM = document.getElementById('btnEngineDOM');
-        if (btnCanvas) btnCanvas.classList.toggle('active', engine === 'canvas');
-        if (btnDOM) btnDOM.classList.toggle('active', engine === 'dom');
+        if (btnCanvas) {
+            btnCanvas.classList.toggle('active', engine === 'canvas');
+            btnCanvas.setAttribute('aria-pressed', String(engine === 'canvas'));
+        }
+        if (btnDOM) {
+            btnDOM.classList.toggle('active', engine === 'dom');
+            btnDOM.setAttribute('aria-pressed', String(engine === 'dom'));
+        }
 
         // Réafficher immédiatement avec le nouveau moteur
         this.cullAndRenderVisibleTrains();
@@ -257,43 +273,47 @@ const TrainMap = {
 
             if (!data || !data.stations) return;
 
-            // Mettre en cache pour la recherche locale (utile sur GitHub Pages)
+            // Mettre en cache toutes les gares pour la recherche locale nationale (GitHub Pages / hors ligne)
             if (window.App) {
                 window.App.allStationsCache = data.stations;
             }
 
-            data.stations.forEach(s => {
-                if (s.lat && s.lon) {
-                    // Vérifier que la gare est bien en France
-                    if (!this.FRANCE_BOUNDS.contains([s.lat, s.lon])) return;
-                    if (!s.name || s.name.length < 3) return;
+            // Limiter l'affichage des marqueurs sur carte aux gares majeures (A/B, max 150) pour préserver la fluidité
+            const validStations = data.stations.filter(s =>
+                s.lat && s.lon &&
+                this.FRANCE_BOUNDS.contains([s.lat, s.lon]) &&
+                s.name && s.name.length >= 3
+            );
+            const majorStations = validStations.filter(s => s.segment === 'A' || s.segment === 'B');
+            const displayStations = (majorStations.length > 0 ? majorStations : validStations).slice(0, 150);
 
-                    const isMajor = s.segment === 'A';
-                    const radius = isMajor ? 4.5 : 2.5;
-                    const color = isMajor ? '#cbd5e1' : '#64748b';
+            displayStations.forEach(s => {
+                const isMajor = s.segment === 'A';
+                const radius = isMajor ? 4.5 : 2.5;
+                const color = isMajor ? '#cbd5e1' : '#64748b';
 
-                    const marker = L.circleMarker([s.lat, s.lon], {
-                        renderer: this.canvasRenderer,
-                        radius: radius,
-                        fillColor: color,
-                        color: '#0f172a',
-                        weight: 1.5,
-                        opacity: 1,
-                        fillOpacity: 0.85
-                    });
+                const marker = L.circleMarker([s.lat, s.lon], {
+                    renderer: this.canvasRenderer,
+                    radius: radius,
+                    fillColor: color,
+                    color: '#0f172a',
+                    weight: 1.5,
+                    opacity: 1,
+                    fillOpacity: 0.85
+                });
 
-                    const popupContent = `
-                        <div>
-                            <div class="popup-station-title">${this.escapeHtml(s.name)}</div>
-                            <div style="font-size:12px; color:#94a3b8;">Gare SNCF &bull; UIC: ${s.uic}</div>
-                            <button class="popup-btn-link" onclick="window.App.selectStation('${s.uic}', '${this.escapeHtml(s.name)}', ${s.lat}, ${s.lon})">
-                                Voir les départs & arrivées &rarr;
-                            </button>
-                        </div>
-                    `;
-                    marker.bindPopup(popupContent);
-                    this.stationsLayer.addLayer(marker);
-                }
+                const safeJsName = String(s.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const popupContent = `
+                    <div>
+                        <div class="popup-station-title">${this.escapeHtml(s.name)}</div>
+                        <div style="font-size:12px; color:#cbd5e1;">Gare SNCF &bull; UIC: ${this.escapeHtml(s.uic)}</div>
+                        <button class="popup-btn-link" type="button" onclick="window.App.selectStation('${this.escapeHtml(s.query_uic || s.uic)}', '${this.escapeHtml(safeJsName)}', ${s.lat}, ${s.lon})">
+                            Voir les départs &amp; arrivées &rarr;
+                        </button>
+                    </div>
+                `;
+                marker.bindPopup(popupContent);
+                this.stationsLayer.addLayer(marker);
             });
         } catch (err) {
             console.error('Erreur chargement des gares:', err);
@@ -303,6 +323,16 @@ const TrainMap = {
     // Met à jour la liste des trains reçue du serveur
     updateTrains(trains) {
         if (!trains) return;
+
+        // Horodatage de référence des positions : snapshot (mode statique) sinon réception du paquet
+        const snap = window.App && window.App.snapshotTime;
+        let baseTimeMs = Date.now();
+        if (snap) {
+            const parsed = typeof snap === 'number' ? snap : Date.parse(snap);
+            if (!isNaN(parsed) && parsed <= baseTimeMs) baseTimeMs = parsed;
+        }
+        this.isSnapshotMode = !!(window.App && (window.App.isStaticHost || !window.App.sseConnected));
+        const catchupSec = this.isSnapshotMode ? Math.min(600, Math.max(0, (Date.now() - baseTimeMs) / 1000)) : 0;
         
         // Filtrer les trains strictement dans les frontières françaises et calculer la géométrie de voie
         this.allTrains = trains
@@ -347,16 +377,31 @@ const TrainMap = {
                 }
                 if (trackDistKm < 5) trackDistKm = 30;
 
-                return {
+                // Rattrapage dead-reckoning depuis le snapshot, tout en gardant _driftSec: 0 pour animation continue
+                let startProgress = typeof t.progress === 'number' ? t.progress : 0.5;
+                if (this.isSnapshotMode && catchupSec > 0 && !t.is_cancelled && segments.length > 0 && startProgress < this.MAX_PROGRESS) {
+                    const speed = t.estimated_speed_kmh || 140;
+                    startProgress = Math.min(this.MAX_PROGRESS, startProgress + (speed / 3600.0) / trackDistKm * catchupSec);
+                }
+
+                const obj = {
                     ...t,
                     _railPath: railPath,
                     _railSegments: segments,
                     _trackDistKm: trackDistKm,
-                    _progress: typeof t.progress === 'number' ? t.progress : 0.5,
+                    _progress: startProgress,
                     _baseLat: t.current_lat,
                     _baseLon: t.current_lon,
-                    _driftSec: 0
+                    _driftSec: 0,
+                    _baseProgress: typeof t.progress === 'number' ? t.progress : 0.5,
+                    _baseTime: baseTimeMs
                 };
+
+                if (this.isSnapshotMode && catchupSec > 0 && !t.is_cancelled && segments.length > 0) {
+                    this.updateTrainCoords(obj);
+                }
+
+                return obj;
             });
 
         // Si un train est actuellement sélectionné, resynchroniser ses données fraîches
@@ -521,9 +566,8 @@ const TrainMap = {
 
     // Micro-animation fluide à 60 FPS optimisée pour le GPU (Seuls les trains visibles sont calculés)
     startMovementAnimation() {
-        const MAX_DRIFT_SEC = 25.0;
-
         const animate = (timestamp) => {
+            const MAX_DRIFT_SEC = this.isSnapshotMode ? this.MAX_DRIFT_SNAPSHOT_SEC : this.MAX_DRIFT_LIVE_SEC;
             if (!this.lastAnimTime) this.lastAnimTime = timestamp;
             const deltaSec = (timestamp - this.lastAnimTime) / 1000.0;
             this.lastAnimTime = timestamp;
@@ -542,7 +586,7 @@ const TrainMap = {
                     // Progression kilométrique réelle le long du tracé ferré
                     const speedKmh = t.estimated_speed_kmh || 140;
                     const deltaProgress = (speedKmh / 3600.0) / t._trackDistKm * stepSec;
-                    const nextProgress = Math.min(0.96, (t._progress || 0.1) + deltaProgress);
+                    const nextProgress = Math.min(this.MAX_PROGRESS, (t._progress || 0.1) + deltaProgress);
                     t._progress = nextProgress;
                     t._driftSec = currentDrift + stepSec;
 
@@ -759,6 +803,81 @@ const TrainMap = {
         this.cullAndRenderVisibleTrains();
     },
 
+    // Recherche et focus d'un train par numéro (API publique). Retourne true si trouvé.
+    focusTrainByNumber(num) {
+        if (!this.map) return false;
+        const wanted = String(num == null ? '' : num).trim().replace(/\s+/g, '');
+        if (!wanted) return false;
+        let t = this.allTrains.find(x => String(x.train_number) === wanted);
+        if (!t) {
+            const partial = this.allTrains.filter(x => String(x.train_number).includes(wanted));
+            if (partial.length === 1) t = partial[0];
+        }
+        if (!t) return false;
+        if (window.App && window.App.currentView !== 'map') {
+            window.App.switchView('map');
+        }
+        // Recalculer la position à jour avant de centrer
+        this.updateTrainCoords(t);
+        this.selectTrain(t);
+        return true;
+    },
+
+    // Petit champ flottant de recherche de train par numéro (créé en JS dans la pile haut-gauche)
+    createSearchControl() {
+        const container = document.getElementById('mapTopLeftControls') || document.getElementById('map');
+        if (!container || document.getElementById('trainSearchBox')) return;
+
+        const box = document.createElement('form');
+        box.id = 'trainSearchBox';
+        box.className = 'train-search-box';
+        box.setAttribute('role', 'search');
+        box.innerHTML = `
+            <input id="trainSearchInput" class="train-search-input" type="search" inputmode="numeric"
+                   placeholder="N° de train" autocomplete="off" aria-label="Rechercher un train par numéro">
+            <button type="submit" class="train-search-btn" aria-label="Rechercher le train">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            </button>
+            <span id="trainSearchMsg" class="train-search-msg" role="status" aria-live="polite"></span>
+        `;
+        container.appendChild(box);
+        L.DomEvent.disableClickPropagation(box);
+        L.DomEvent.disableScrollPropagation(box);
+
+        const input = box.querySelector('#trainSearchInput');
+        const msg = box.querySelector('#trainSearchMsg');
+        box.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const ok = this.focusTrainByNumber(input.value);
+            msg.textContent = ok ? '' : (input.value.trim() ? 'Train introuvable' : '');
+            if (!ok && msg.textContent) setTimeout(() => { msg.textContent = ''; }, 3000);
+        });
+    },
+
+    // Légende des rails repliable (clic / clavier sur le titre de la section voies ferrées)
+    initLegendToggle() {
+        const legend = document.querySelector('.map-legend');
+        if (!legend || legend.dataset.collapsible) return;
+        legend.dataset.collapsible = '1';
+        const headers = legend.querySelectorAll('.legend-header');
+        const railHeader = headers.length > 1 ? headers[headers.length - 1] : headers[0];
+        if (!railHeader) return;
+        const startCollapsed = window.innerWidth <= 768;
+        if (startCollapsed) legend.classList.add('rails-collapsed');
+        railHeader.setAttribute('role', 'button');
+        railHeader.setAttribute('tabindex', '0');
+        railHeader.setAttribute('aria-expanded', String(!startCollapsed));
+        railHeader.classList.add('legend-toggle');
+        const toggle = () => {
+            const collapsed = legend.classList.toggle('rails-collapsed');
+            railHeader.setAttribute('aria-expanded', String(!collapsed));
+        };
+        railHeader.addEventListener('click', toggle);
+        railHeader.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+        });
+    },
+
     flyToCoords(lat, lon, zoom = 12) {
         if (this.map) {
             this.map.flyTo([lat, lon], zoom, { animate: true, duration: 1.0 });
@@ -772,3 +891,5 @@ const TrainMap = {
         return div.innerHTML;
     }
 };
+
+window.TrainMap = TrainMap;

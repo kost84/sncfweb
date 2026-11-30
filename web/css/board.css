@@ -43,12 +43,45 @@
     color: var(--text-muted);
 }
 
+.station-title-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
 .station-title {
     font-size: 26px;
     font-weight: 800;
     letter-spacing: 0.3px;
     text-transform: uppercase;
     color: #ffffff;
+}
+
+.fav-star-btn {
+    background: #121c32;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 20px;
+    line-height: 1;
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: var(--transition-fast);
+}
+
+.fav-star-btn:hover {
+    color: #fde68a;
+    border-color: var(--voie-amber-border);
+}
+
+.fav-star-btn.active {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: var(--voie-amber);
+    color: #fbbf24;
 }
 
 .board-clock-wrapper {

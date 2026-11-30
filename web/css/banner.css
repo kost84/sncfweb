@@ -1,0 +1,39 @@
+/* Bandeau mode démo (masqué par défaut ; retirer l'attribut `hidden` pour l'afficher) + lien d'évitement */
+.demo-banner {
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.18), rgba(251, 113, 133, 0.18));
+    border-bottom: 1px solid rgba(56, 189, 248, 0.4);
+    color: #e2e8f0;
+    font-size: 0.8rem;
+    font-weight: 500;
+    text-align: center;
+    padding: 6px 12px;
+    letter-spacing: 0.02em;
+}
+.demo-banner[hidden] { display: none !important; }
+
+.offline-banner {
+    background: linear-gradient(90deg, rgba(185, 28, 28, 0.88), rgba(180, 83, 9, 0.88));
+    border-bottom: 1px solid rgba(239, 68, 68, 0.5);
+    color: #fef2f2;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: center;
+    padding: 6px 12px;
+    letter-spacing: 0.02em;
+}
+.offline-banner[hidden] { display: none !important; }
+
+.skip-link {
+    position: absolute;
+    left: 8px;
+    top: -48px;
+    z-index: 10000;
+    background: #38bdf8;
+    color: #070c18;
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-weight: 700;
+    text-decoration: none;
+    transition: top 0.15s ease;
+}
+.skip-link:focus { top: 8px; }

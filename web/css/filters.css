@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SNCFWeb - Barre d'actions, Recherche de gares & Filtres
+   VOIE WEB - Barre d'actions, Recherche de gares & Filtres
    ========================================================================== */
 
 .action-bar {
@@ -42,8 +42,8 @@
 
 .search-box-wrapper input:focus {
     outline: none;
-    border-color: var(--sncf-blue);
-    box-shadow: 0 0 0 2px rgba(0, 136, 206, 0.25);
+    border-color: var(--brand-blue);
+    box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.3);
 }
 
 .clear-search-btn {
@@ -150,4 +150,65 @@
     background: var(--brand-blue);
     color: #fff;
     border-color: var(--brand-blue);
+}
+
+/* Gares favorites */
+.favorite-stations {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.favorite-stations[hidden] {
+    display: none !important;
+}
+
+.favorites-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.fav-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    color: #fde68a;
+    padding: 4px 8px 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.fav-chip-open {
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 0;
+}
+
+.fav-chip-open:hover {
+    color: #ffffff;
+}
+
+.fav-chip-remove {
+    background: transparent;
+    border: none;
+    color: #f59e0b;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+    border-radius: 3px;
+}
+
+.fav-chip-remove:hover {
+    color: #ffffff;
+    background: rgba(239, 68, 68, 0.35);
 }

@@ -1,6 +1,6 @@
-/**
- * SNCFWeb - boards.js
- * Agent 1 : Gestion du panneau d'affichage des départs et arrivées en gare
+/*
+ * VOIE WEB - boards.js
+ * Gestion du panneau d'affichage des départs et arrivées en gare
  */
 
 const Boards = {
@@ -46,7 +46,9 @@ const Boards = {
             tabDep.addEventListener('click', () => {
                 this.currentTab = 'departures';
                 tabDep.classList.add('active');
+                tabDep.setAttribute('aria-selected', 'true');
                 tabArr.classList.remove('active');
+                tabArr.setAttribute('aria-selected', 'false');
                 document.getElementById('thDestination').textContent = 'Destination';
                 this.renderTable();
             });
@@ -54,7 +56,9 @@ const Boards = {
             tabArr.addEventListener('click', () => {
                 this.currentTab = 'arrivals';
                 tabArr.classList.add('active');
+                tabArr.setAttribute('aria-selected', 'true');
                 tabDep.classList.remove('active');
+                tabDep.setAttribute('aria-selected', 'false');
                 document.getElementById('thDestination').textContent = 'Provenance';
                 this.renderTable();
             });
@@ -67,6 +71,9 @@ const Boards = {
             this.currentStationName = stationName;
             document.getElementById('boardStationName').textContent = stationName;
             document.getElementById('boardStationUIC').textContent = `UIC: ${uic}`;
+        }
+        if (window.App && window.App.updateFavoriteButton) {
+            window.App.updateFavoriteButton(uic);
         }
 
         const tbody = document.getElementById('boardTableBody');
@@ -85,9 +92,20 @@ const Boards = {
                 }
             }
 
-            // Génération dynamique des départs/arrivées si environnement statique (GitHub Pages)
+            // Mode statique (GitHub Pages) : horaires réels du snapshot, jamais inventés
             if (!data) {
-                data = this.synthesizeTimetable(uic);
+                data = await this.loadSnapshotTimetable(uic);
+                if (!data) {
+                    this.timetableData = null;
+                    document.getElementById('countDepartures').textContent = 0;
+                    document.getElementById('countArrivals').textContent = 0;
+                    document.getElementById('boardSyncTime').textContent = '';
+                    if (tbody) {
+                        tbody.innerHTML = `<tr><td colspan="6" class="loading-cell">Horaires indisponibles en mode démo</td></tr>`;
+                    }
+                    return;
+                }
+                data = { station: { uic: data.uic, name: data.name }, departures: data.departures || [], arrivals: data.arrivals || [] };
             }
 
             this.timetableData = data;
@@ -101,7 +119,10 @@ const Boards = {
 
             document.getElementById('countDepartures').textContent = data.departures ? data.departures.length : 0;
             document.getElementById('countArrivals').textContent = data.arrivals ? data.arrivals.length : 0;
-            document.getElementById('boardSyncTime').textContent = `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}`;
+            const snapT = window.App && window.App.isStaticHost ? window.App.snapshotTime : null;
+            document.getElementById('boardSyncTime').textContent = snapT
+                ? `Données du ${window.App.formatSnapshotTime(snapT)}`
+                : `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}`;
 
             this.renderTable();
         } catch (err) {
@@ -178,66 +199,20 @@ const Boards = {
         tbody.innerHTML = html;
     },
 
-    // Synthèse autonome pour GitHub Pages (sans backend serveur)
-    synthesizeTimetable(uic) {
-        const now = new Date();
-        const baseMin = now.getMinutes();
-        const baseHour = now.getHours();
-        const trains = (window.App && window.App.liveTrains) ? window.App.liveTrains : [];
-
-        const departures = [];
-        const arrivals = [];
-        const sampleTracks = ['1', '2', '3', '7', '12', 'A', 'C', 'G'];
-
-        for (let i = 0; i < 14; i++) {
-            const minOffset = i * 6 - 8;
-            const d = new Date(now.getTime() + minOffset * 60000);
-            const hh = String(d.getHours()).padStart(2, '0');
-            const mm = String(d.getMinutes()).padStart(2, '0');
-            const timeStr = `${hh}:${mm}`;
-
-            const refTrain = trains[i % (trains.length || 1)] || {
-                train_number: 6200 + i * 15,
-                product: 'TGV',
-                origin_name: 'Paris-Gare-de-Lyon',
-                dest_name: 'Marseille-Saint-Charles',
-                delay_minutes: (i % 5 === 0) ? 12 : 0
-            };
-
-            const delay = (i % 4 === 1) ? 5 : ((i % 7 === 0) ? 20 : 0);
-            const estDate = new Date(d.getTime() + delay * 60000);
-            const estTime = `${String(estDate.getHours()).padStart(2, '0')}:${String(estDate.getMinutes()).padStart(2, '0')}`;
-
-            departures.push({
-                train_number: refTrain.train_number,
-                type: refTrain.product || 'TER',
-                dest_name: refTrain.dest_name || 'Destination Régionale',
-                dest_uic: '87000000',
-                scheduled_time: timeStr,
-                estimated_time: estTime,
-                delay_minutes: delay,
-                is_cancelled: (i === 11),
-                track: sampleTracks[i % sampleTracks.length]
-            });
-
-            arrivals.push({
-                train_number: refTrain.train_number + 1,
-                type: refTrain.product || 'TGV',
-                origin_name: refTrain.origin_name || 'Gare Provenance',
-                origin_uic: '87000000',
-                scheduled_time: timeStr,
-                estimated_time: estTime,
-                delay_minutes: delay,
-                is_cancelled: false,
-                track: sampleTracks[(i + 2) % sampleTracks.length]
-            });
+    // Horaires réels issus du snapshot (data/timetables.json) pour GitHub Pages.
+    // Aucune donnée n'est inventée : si la gare est absente, on renvoie null.
+    async loadSnapshotTimetable(uic) {
+        if (!this.snapshotTimetables) {
+            try {
+                const resp = await fetch(`data/timetables.json?t=${Math.floor(Date.now() / 120000)}`);
+                if (resp.ok) this.snapshotTimetables = await resp.json();
+            } catch (e) { /* indisponible */ }
+            if (!this.snapshotTimetables) this.snapshotTimetables = { stations: {} };
+            setTimeout(() => { this.snapshotTimetables = null; }, 120000);
         }
-
-        return {
-            station: { uic: uic, name: this.currentStationName || 'Gare Principale' },
-            departures,
-            arrivals
-        };
+        const st = this.snapshotTimetables.stations || {};
+        const key = String(uic).split(',').find(u => st[u.trim()]);
+        return key ? st[key.trim()] : null;
     },
 
     escapeHtml(text) {
@@ -247,3 +222,5 @@ const Boards = {
         return div.innerHTML;
     }
 };
+
+window.Boards = Boards;

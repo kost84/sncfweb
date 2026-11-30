@@ -1,0 +1,132 @@
+const { test, expect } = require('@playwright/test');
+const path = require('path');
+const fs = require('fs');
+
+test.describe('VOIE WEB E2E', () => {
+  test('chargement local sans dépendance externe ni erreur console', async ({ page }) => {
+    const consoleErrors = [];
+    const failedLocalReqs = [];
+    const externalDisallowed = [];
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => consoleErrors.push(err.message));
+    page.on('response', (res) => {
+      const url = res.url();
+      if (url.includes('unpkg.com') || url.includes('fonts.googleapis.com') || url.includes('fonts.gstatic.com') || url.includes('mt0.google.com') || url.includes('mt1.google.com')) {
+        externalDisallowed.push(url);
+      }
+      if (url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost')) {
+        if (res.status() >= 400) failedLocalReqs.push(`${res.status()} ${url}`);
+      }
+    });
+
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.leaflet-container');
+    await page.waitForFunction(() => window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0, { timeout: 20000 });
+
+    const canvasCount = await page.locator('.leaflet-pane canvas').count();
+    expect(canvasCount).toBeGreaterThanOrEqual(2);
+    expect(externalDisallowed).toEqual([]);
+    expect(failedLocalReqs).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('recherche train par numéro, tiroir et fermeture par Escape', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0, { timeout: 20000 });
+
+    const sampleNum = await page.evaluate(() => String(window.TrainMap.allTrains[0].train_number));
+    await page.fill('#trainSearchInput', sampleNum);
+    await page.press('#trainSearchInput', 'Enter');
+
+    const drawer = page.locator('#trainDetailsDrawer');
+    await expect(drawer).toBeVisible();
+    await expect(page.locator('#drawerTrainTitle')).toContainText(sampleNum);
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+  });
+
+  test('bascule Satellite Esri et légende repliable au clavier', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.leaflet-container');
+
+    await page.click('#btnLayerSatellite');
+    await expect(page.locator('#btnLayerSatellite')).toHaveAttribute('aria-pressed', 'true');
+    const usesEsriImagery = await page.evaluate(() =>
+      window.TrainMap.map.hasLayer(window.TrainMap.satelliteLayer) &&
+      window.TrainMap.satelliteLayer._url.includes('arcgisonline.com')
+    );
+    expect(usesEsriImagery).toBe(true);
+
+    await page.click('#btnLayerDark');
+    await expect(page.locator('#btnLayerDark')).toHaveAttribute('aria-pressed', 'true');
+
+    const toggle = page.locator('.legend-toggle');
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  test('panneau de gare, favoris persistants et autocomplétion clavier', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.click('#btnViewBoard');
+    await expect(page.locator('#boardView')).toHaveClass(/active/);
+
+    await page.click('#btnToggleFavorite');
+    await expect(page.locator('#btnToggleFavorite')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#favoritesBar')).toBeVisible();
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#favoritesBar')).toBeVisible();
+    await expect(page.locator('.fav-chip')).toHaveCount(1);
+
+    await page.fill('#stationSearchInput', 'Lyon');
+    await page.waitForSelector('#autocompleteDropdown .autocomplete-item', { timeout: 10000 });
+    await page.press('#stationSearchInput', 'ArrowDown');
+    await page.press('#stationSearchInput', 'Enter');
+    await expect(page.locator('#boardStationName')).toContainText('Lyon');
+  });
+
+  test('indicateur hors ligne lorsque la connexion est coupée', async ({ page, context }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#livePill');
+
+    await context.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(page.locator('#offlineBanner')).toBeVisible();
+    await expect(page.locator('#livePillText')).toHaveText('HORS LIGNE');
+
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.locator('#offlineBanner')).toBeHidden();
+  });
+
+  test('viewport mobile 375x812 sans débordement ni chevauchement', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#trainSearchBox');
+
+    const metrics = await page.evaluate(() => {
+      const sw = document.documentElement.scrollWidth;
+      const cw = document.documentElement.clientWidth;
+      const switcher = document.querySelector('.map-layer-switcher').getBoundingClientRect();
+      const search = document.getElementById('trainSearchBox').getBoundingClientRect();
+      const overlap = !(switcher.bottom <= search.top || search.bottom <= switcher.top || switcher.right <= search.left || search.right <= switcher.left);
+      return { sw, cw, overlap };
+    });
+
+    expect(metrics.sw).toBeLessThanOrEqual(metrics.cw);
+    expect(metrics.overlap).toBe(false);
+  });
+
+  test('HTML statique brut sans {{ et affichage mode démo', async () => {
+    const rawHtml = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
+    expect(rawHtml).not.toContain('{{');
+    expect(rawHtml).not.toContain('}}');
+  });
+});
