@@ -321,47 +321,575 @@ func interpolateRailPosition(orig, dest Station, progress float64) (lat, lon, be
 	return last[0], last[1], 0
 }
 
-// findRailCorridorWaypoints identifie si la ligne emprunte un corridor ferroviaire majeur
+// railNode représente un nœud ferroviaire vérifié du réseau ferré français (coordonnées gares SNCF)
+type railNode struct {
+	lat float64
+	lon float64
+}
+
+type railEdge struct {
+	to   string
+	dist float64
+}
+
+var (
+	railNodes = map[string]railNode{
+		// Hub Île-de-France
+		"paris_lyon":          {48.84430, 2.37340},
+		"paris_bercy":         {48.83917, 2.38278},
+		"paris_austerlitz":    {48.84190, 2.36620},
+		"paris_montparnasse":  {48.84120, 2.32050},
+		"paris_est":           {48.87630, 2.35900},
+		"paris_nord":          {48.88090, 2.35530},
+		"paris_saint_lazare":  {48.87670, 2.32520},
+		"massy_tgv":           {48.72576, 2.26125},
+		"marne_la_vallee":     {48.87000, 2.78280},
+		"cdg_tgv":             {49.00420, 2.57140},
+
+		// Axe Paris - Lyon - Méditerranée
+		"montereau":        {48.37993, 2.94297},
+		"sens":             {48.19786, 3.26783},
+		"laroche_migennes": {47.96100, 3.51319},
+		"le_creusot_tgv":   {46.76534, 4.49951},
+		"macon_loche_tgv":  {46.28288, 4.77888},
+		"lyon":             {45.76060, 4.85940},
+		"lyon_st_exupery":  {45.72111, 5.07497},
+		"saint_etienne":    {45.44330, 4.40010},
+		"valence_tgv":      {44.99155, 4.97870},
+		"valence":          {44.92805, 4.89327},
+		"avignon":          {43.92159, 4.78608},
+		"aix_tgv":          {43.45524, 5.31753},
+		"marseille":        {43.30270, 5.38040},
+		"toulon":           {43.12837, 5.92929},
+		"saint_raphael":    {43.42356, 6.76908},
+		"cannes":           {43.55384, 7.01968},
+		"nice":             {43.70450, 7.26180},
+		"nimes":            {43.83229, 4.36585},
+		"tarascon":         {43.80133, 4.65721},
+		"arles":            {43.68485, 4.63203},
+		"montpellier":      {43.60470, 3.88050},
+		"sete":             {43.41248, 3.69656},
+		"agde":             {43.31728, 3.46620},
+		"beziers":          {43.33633, 3.21887},
+		"narbonne":         {43.19039, 3.00591},
+		"port_la_nouvelle": {43.01993, 3.03882},
+		"perpignan":        {42.69630, 2.87970},
+
+		// Axe Paris - Sud-Ouest & Transpyrénéen & POLT
+		"vendome_tgv":  {47.82194, 1.02114},
+		"orleans":      {47.92680, 1.90663},
+		"blois":        {47.58544, 1.32382},
+		"tours":        {47.38550, 0.72380},
+		"poitiers":     {46.58228, 0.33324},
+		"niort":        {46.31949, -0.45464},
+		"la_rochelle":  {46.15269, -1.14531},
+		"angouleme":    {45.65357, 0.16461},
+		"bordeaux":     {44.82590, -0.55670},
+		"saintes":      {45.74874, -0.61790},
+		"marmande":     {44.50302, 0.16804},
+		"agen":         {44.20831, 0.62093},
+		"montauban":    {44.01439, 1.34150},
+		"toulouse":     {43.61121, 1.45362},
+		"biganos":      {44.63738, -0.96621},
+		"morcenx":      {44.03357, -0.90864},
+		"dax":          {43.72047, -1.05030},
+		"bayonne":      {43.49680, -1.47031},
+		"hendaye":      {43.35313, -1.78172},
+		"tarbes":       {43.23996, 0.06942},
+		"lourdes":      {43.10037, -0.04217},
+		"pau":          {43.29176, -0.36963},
+		"orthez":       {43.48424, -0.76776},
+		"vierzon":      {47.22650, 2.05982},
+		"bourges":      {47.09414, 2.39425},
+		"chateauroux":  {46.80974, 1.69954},
+		"limoges":      {45.83609, 1.26736},
+		"brive":        {45.15262, 1.52866},
+		"castelnaudary": {43.31229, 1.95039},
+		"carcassonne":  {43.21803, 2.35182},
+		"lezignan":     {43.19996, 2.76996},
+
+		// Axe Paris - Ouest (Bretagne & Pays de la Loire)
+		"chartres":         {48.44820, 1.48131},
+		"le_mans":          {47.99530, 0.19250},
+		"laval":            {48.07621, -0.76091},
+		"rennes":           {48.10350, -1.67230},
+		"saint_malo":       {48.64686, -2.00416},
+		"saint_brieuc":     {48.50758, -2.76500},
+		"guingamp":         {48.55566, -3.14334},
+		"morlaix":          {48.57797, -3.83251},
+		"landerneau":       {48.45357, -4.25653},
+		"brest":            {48.38811, -4.47890},
+		"redon":            {47.65200, -2.08777},
+		"vannes":           {47.66517, -2.75245},
+		"auray":            {47.68022, -3.00000},
+		"lorient":          {47.75560, -3.36622},
+		"quimperle":        {47.86937, -3.55269},
+		"quimper":          {47.99446, -4.09210},
+		"sable":            {47.84159, -0.34194},
+		"angers":           {47.46470, -0.55670},
+		"nantes":           {47.21730, -1.54200},
+		"la_roche_sur_yon": {46.67212, -1.43562},
+		"savenay":          {47.35859, -1.95096},
+		"saint_nazaire":    {47.28641, -2.21110},
+
+		// Axe Paris - Est & Sillon Rhodanien / Grand Est
+		"champagne_ardenne_tgv": {49.21481, 3.99463},
+		"reims":                 {49.25898, 4.02444},
+		"chalons":               {48.95525, 4.34866},
+		"meuse_tgv":             {48.97855, 5.27095},
+		"lorraine_tgv":          {48.94777, 6.16984},
+		"metz":                  {49.10970, 6.17700},
+		"thionville":            {49.35393, 6.16954},
+		"toul":                  {48.67902, 5.88061},
+		"nancy":                 {48.68990, 6.17420},
+		"sarrebourg":            {48.73808, 7.05285},
+		"saverne":               {48.74446, 7.36208},
+		"strasbourg":            {48.58510, 7.73450},
+		"selestat":              {48.26012, 7.44328},
+		"colmar":                {48.07320, 7.34697},
+		"mulhouse":              {47.74280, 7.34320},
+		"belfort_tgv":           {47.58594, 6.89769},
+		"belfort":               {47.63328, 6.85396},
+		"troyes":                {48.29607, 4.06528},
+		"chaumont":              {48.10976, 5.13460},
+		"culmont":               {47.81009, 5.44322},
+		"besancon":              {47.24702, 6.02200},
+		"besancon_tgv":          {47.30736, 5.95320},
+		"dijon":                 {47.32360, 5.02720},
+		"chalon":                {46.78161, 4.84345},
+		"macon":                 {46.30257, 4.82489},
+		"bourg_en_bresse":       {46.20035, 5.21506},
+		"saint_quentin_fallavier": {45.63811, 5.09990},
+		"grenoble":              {45.19130, 5.71450},
+		"chambery":              {45.57130, 5.91955},
+		"aix_les_bains":         {45.68816, 5.90937},
+		"annecy":                {45.90160, 6.12150},
+
+		// Axe Paris - Nord
+		"creil":              {49.26376, 2.46924},
+		"longueau":           {49.86344, 2.35215},
+		"amiens":             {49.89075, 2.31259},
+		"abbeville":          {50.10221, 1.82449},
+		"etaples":            {50.51686, 1.64231},
+		"boulogne":           {50.71570, 1.60964},
+		"calais":             {50.95348, 1.85082},
+		"calais_frethun":     {50.90122, 1.81089},
+		"haute_picardie_tgv": {49.85918, 2.83190},
+		"arras":              {50.28667, 2.78194},
+		"douai":              {50.37168, 3.08999},
+		"lille":              {50.63660, 3.07050},
+		"lens":               {50.42682, 2.82825},
+		"bethune":            {50.52144, 2.64055},
+		"hazebrouck":         {50.72501, 2.54129},
+		"saint_omer":         {50.75362, 2.26676},
+		"dunkerque":          {51.03047, 2.36896},
+		"saint_quentin":      {49.84005, 3.29701},
+		"valenciennes":       {50.36326, 3.51711},
+
+		// Axe Paris - Normandie
+		"mantes":    {48.98984, 1.70337},
+		"vernon":    {49.09134, 1.47857},
+		"rouen":     {49.44910, 1.09390},
+		"yvetot":    {49.62203, 0.75011},
+		"le_havre":  {49.49300, 0.12568},
+		"evreux":    {49.01875, 1.14963},
+		"bernay":    {49.08710, 0.59563},
+		"lisieux":   {49.13830, 0.23114},
+		"caen":      {49.17640, -0.34750},
+		"bayeux":    {49.26984, -0.69806},
+		"carentan":  {49.30248, -1.24494},
+		"cherbourg": {49.63350, -1.62152},
+
+		// Axe Paris - Clermont-Ferrand / Nevers & Cévennes
+		"montargis":            {47.99610, 2.74230},
+		"gien":                 {47.69909, 2.63620},
+		"nevers":               {46.98728, 3.15074},
+		"moulins":              {46.56135, 3.33884},
+		"saint_germain_fosses": {46.20918, 3.43061},
+		"roanne":               {46.03938, 4.06321},
+		"vichy":                {46.12698, 3.43045},
+		"riom":                 {45.88996, 3.12050},
+		"clermont_ferrand":     {45.77895, 3.10054},
+		"brioude":              {45.30065, 3.37863},
+		"ales":                 {44.12783, 4.08495},
+	}
+
+	railGraphOnce sync.Once
+	railGraph     map[string][]railEdge
+)
+
+func initRailGraph() {
+	railGraphOnce.Do(func() {
+		railGraph = make(map[string][]railEdge, len(railNodes))
+		const lgvFactor = 0.85
+
+		addWeightedLink := func(a, b string, factor float64) {
+			na, okA := railNodes[a]
+			nb, okB := railNodes[b]
+			if !okA || !okB {
+				return
+			}
+			d := haversineDistance(na.lat, na.lon, nb.lat, nb.lon) * factor
+			railGraph[a] = append(railGraph[a], railEdge{to: b, dist: d})
+			railGraph[b] = append(railGraph[b], railEdge{to: a, dist: d})
+		}
+		addLink := func(a, b string) {
+			addWeightedLink(a, b, 1.0)
+		}
+		addLGVLink := func(a, b string) {
+			addWeightedLink(a, b, lgvFactor)
+		}
+		addChain := func(nodes ...string) {
+			for i := 0; i < len(nodes)-1; i++ {
+				addLink(nodes[i], nodes[i+1])
+			}
+		}
+		addLGVChain := func(nodes ...string) {
+			for i := 0; i < len(nodes)-1; i++ {
+				addLGVLink(nodes[i], nodes[i+1])
+			}
+		}
+
+		// 1. Interconnexion LGV Île-de-France
+		addLGVChain("massy_tgv", "marne_la_vallee", "cdg_tgv", "haute_picardie_tgv")
+		addLGVLink("marne_la_vallee", "champagne_ardenne_tgv")
+		addLGVLink("marne_la_vallee", "le_creusot_tgv")
+
+		// 2. Axe Paris - Lyon - Méditerranée (LGV Sud-Est, Rhône-Alpes, Méditerranée, Côte d'Azur, Languedoc)
+		addLGVChain("paris_lyon", "le_creusot_tgv", "macon_loche_tgv", "lyon_st_exupery", "valence_tgv", "avignon", "aix_tgv", "marseille")
+		addLGVChain("macon_loche_tgv", "lyon", "valence_tgv")
+		addLink("lyon", "lyon_st_exupery")
+		addLink("lyon", "saint_etienne")
+		addLink("valence_tgv", "valence")
+		addLink("valence", "avignon")
+		addChain("marseille", "toulon", "saint_raphael", "cannes", "nice")
+		addWeightedLink("avignon", "nimes", 1.25)
+		addLGVLink("nimes", "montpellier")
+		addChain("montpellier", "sete", "agde", "beziers", "narbonne", "port_la_nouvelle", "perpignan")
+		addChain("paris_lyon", "montereau", "sens", "laroche_migennes", "dijon")
+
+		// 3. Axe Transversal Sud (Bordeaux - Toulouse - Montpellier - Marseille)
+		addChain("bordeaux", "marmande", "agen", "montauban", "toulouse", "castelnaudary", "carcassonne", "lezignan", "narbonne")
+		addChain("nimes", "tarascon", "arles", "marseille")
+		addLink("avignon", "tarascon")
+
+		// 4. Axe Paris - Sud-Ouest (LGV SEA & POLT & Côte Basque & Transpyrénéen)
+		addLGVChain("paris_montparnasse", "massy_tgv", "vendome_tgv", "tours", "poitiers", "angouleme", "bordeaux")
+		addChain("paris_austerlitz", "orleans", "blois", "tours")
+		addChain("orleans", "vierzon", "chateauroux", "limoges", "brive", "montauban")
+		addLink("vierzon", "bourges")
+		addLink("poitiers", "niort")
+		addLink("niort", "la_rochelle")
+		addChain("bordeaux", "saintes", "la_rochelle", "la_roche_sur_yon", "nantes")
+		addChain("bordeaux", "biganos", "morcenx", "dax", "bayonne", "hendaye")
+		addChain("toulouse", "tarbes", "lourdes", "pau", "orthez", "bayonne")
+		addLink("pau", "dax")
+
+		// 5. Axe Paris - Ouest (Bretagne & Pays de la Loire)
+		addLGVChain("massy_tgv", "le_mans", "laval", "rennes")
+		addChain("rennes", "saint_brieuc", "guingamp", "morlaix", "landerneau", "brest")
+		addLink("paris_montparnasse", "chartres")
+		addLink("chartres", "le_mans")
+		addLink("rennes", "saint_malo")
+		addChain("rennes", "redon", "vannes", "auray", "lorient", "quimperle", "quimper")
+		addChain("le_mans", "sable", "angers", "nantes", "savenay", "saint_nazaire")
+		addLink("tours", "angers")
+		addLink("savenay", "redon")
+
+		// 6. Axe Paris - Est & Sillon Rhodanien / Grand Est
+		addLGVChain("paris_est", "champagne_ardenne_tgv", "meuse_tgv", "lorraine_tgv", "sarrebourg", "saverne", "strasbourg")
+		addLGVLink("champagne_ardenne_tgv", "reims")
+		addChain("champagne_ardenne_tgv", "chalons", "toul", "nancy")
+		addLGVLink("meuse_tgv", "metz")
+		addLGVLink("lorraine_tgv", "metz")
+		addLGVLink("lorraine_tgv", "nancy")
+		addChain("nancy", "metz", "thionville")
+		addChain("paris_est", "troyes", "chaumont", "culmont", "belfort", "mulhouse")
+		addChain("strasbourg", "selestat", "colmar", "mulhouse")
+		addChain("lyon", "macon", "chalon", "dijon", "culmont", "toul")
+		addLGVChain("dijon", "besancon_tgv", "belfort_tgv", "mulhouse")
+		addLink("dijon", "besancon")
+		addLink("besancon", "besancon_tgv")
+		addChain("lyon", "bourg_en_bresse", "besancon")
+		addLink("belfort", "belfort_tgv")
+		addChain("lyon", "saint_quentin_fallavier", "grenoble")
+		addChain("saint_quentin_fallavier", "chambery", "aix_les_bains", "annecy")
+		addLink("grenoble", "chambery")
+
+		// 7. Axe Paris - Nord
+		addChain("paris_nord", "creil", "longueau", "amiens", "abbeville", "etaples", "boulogne", "calais")
+		addLGVChain("paris_nord", "haute_picardie_tgv", "arras", "lille")
+		addLink("arras", "douai")
+		addLink("douai", "lille")
+		addLink("douai", "valenciennes")
+		addLink("creil", "saint_quentin")
+		addChain("arras", "lens", "bethune", "hazebrouck", "dunkerque")
+		addChain("lille", "hazebrouck", "saint_omer", "calais")
+		addLGVLink("lille", "calais_frethun")
+		addLink("calais_frethun", "calais")
+
+		// 8. Axe Paris - Normandie
+		addChain("paris_saint_lazare", "mantes", "vernon", "rouen", "yvetot", "le_havre")
+		addChain("mantes", "evreux", "bernay", "lisieux", "caen", "bayeux", "carentan", "cherbourg")
+
+		// 9. Axe Paris - Clermont-Ferrand / Nevers & Cévennes
+		addChain("paris_bercy", "montargis", "gien", "nevers", "moulins", "saint_germain_fosses", "vichy", "riom", "clermont_ferrand")
+		addLink("paris_lyon", "montargis")
+		addLink("bourges", "nevers")
+		addLink("lyon", "roanne")
+		addLink("roanne", "saint_germain_fosses")
+		addChain("clermont_ferrand", "brioude", "ales", "nimes")
+	})
+}
+
+func hasWord(words []string, target string) bool {
+	for _, w := range words {
+		if w == target {
+			return true
+		}
+	}
+	return false
+}
+
+// identifyRailNode associe une gare SNCF à son nœud ferroviaire de corridor sans faux positifs
+func identifyRailNode(s Station) string {
+	norm := normalizeStr(s.Name)
+	if norm == "" {
+		return ""
+	}
+	words := strings.Fields(norm)
+
+	// 1. Gares parisiennes et nœuds LGV d'Île-de-France (traités en premier pour éviter "Paris - Gare de Lyon" -> Lyon)
+	if hasWord(words, "paris") {
+		switch {
+		case hasWord(words, "austerlitz"):
+			return "paris_austerlitz"
+		case hasWord(words, "montparnasse"):
+			return "paris_montparnasse"
+		case hasWord(words, "est"):
+			return "paris_est"
+		case hasWord(words, "nord"):
+			return "paris_nord"
+		case hasWord(words, "lazare"):
+			return "paris_saint_lazare"
+		case hasWord(words, "bercy"):
+			return "paris_bercy"
+		default:
+			return "paris_lyon"
+		}
+	}
+	if strings.Contains(norm, "marne la vallee") || hasWord(words, "chessy") {
+		return "marne_la_vallee"
+	}
+	if strings.Contains(norm, "charles de gaulle") || hasWord(words, "roissy") {
+		return "cdg_tgv"
+	}
+	if hasWord(words, "massy") && hasWord(words, "tgv") {
+		return "massy_tgv"
+	}
+
+	// 2. Correspondances composées ou sensibles aux homonymies
+	switch {
+	case strings.Contains(norm, "saint pierre des corps") || hasWord(words, "tours"):
+		return "tours"
+	case strings.Contains(norm, "les aubrais") || hasWord(words, "orleans"):
+		return "orleans"
+	case strings.Contains(norm, "clermont ferrand"):
+		return "clermont_ferrand"
+	case strings.Contains(norm, "saint quentin fallavier"):
+		return "saint_quentin_fallavier"
+	case hasWord(words, "quentin") && hasWord(words, "saint") && !hasWord(words, "yvelines"):
+		return "saint_quentin"
+	case strings.Contains(norm, "saint nazaire") && !strings.Contains(norm, "saint hilaire"):
+		return "saint_nazaire"
+	case strings.Contains(norm, "saint etienne"):
+		return "saint_etienne"
+	case strings.Contains(norm, "saint brieuc"):
+		return "saint_brieuc"
+	case strings.Contains(norm, "saint malo"):
+		return "saint_malo"
+	case strings.Contains(norm, "saint raphael"):
+		return "saint_raphael"
+	case strings.Contains(norm, "saint omer"):
+		return "saint_omer"
+	case strings.Contains(norm, "saint germain des fosses"):
+		return "saint_germain_fosses"
+	case strings.Contains(norm, "aix en provence") && hasWord(words, "tgv"):
+		return "aix_tgv"
+	case strings.Contains(norm, "aix les bains"):
+		return "aix_les_bains"
+	case strings.Contains(norm, "belfort montbeliard"):
+		return "belfort_tgv"
+	case hasWord(words, "belfort"):
+		return "belfort"
+	case hasWord(words, "besancon") && hasWord(words, "tgv"):
+		return "besancon_tgv"
+	case hasWord(words, "besancon"):
+		return "besancon"
+	case strings.Contains(norm, "champagne ardenne"):
+		return "champagne_ardenne_tgv"
+	case strings.Contains(norm, "haute picardie"):
+		return "haute_picardie_tgv"
+	case strings.Contains(norm, "le creusot"):
+		return "le_creusot_tgv"
+	case strings.Contains(norm, "calais frethun") || hasWord(words, "frethun"):
+		return "calais_frethun"
+	case hasWord(words, "calais"):
+		return "calais"
+	case hasWord(words, "macon") && hasWord(words, "loche"):
+		return "macon_loche_tgv"
+	case hasWord(words, "macon"):
+		return "macon"
+	case hasWord(words, "lyon") && strings.Contains(norm, "exupery"):
+		return "lyon_st_exupery"
+	case hasWord(words, "lyon"):
+		return "lyon"
+	case hasWord(words, "valence") && hasWord(words, "tgv"):
+		return "valence_tgv"
+	case hasWord(words, "valence") && !hasWord(words, "agen"):
+		return "valence"
+	case hasWord(words, "montauban") && !hasWord(words, "bretagne"):
+		return "montauban"
+	case strings.Contains(norm, "le mans"):
+		return "le_mans"
+	case strings.Contains(norm, "le havre"):
+		return "le_havre"
+	case strings.Contains(norm, "la rochelle"):
+		return "la_rochelle"
+	case strings.Contains(norm, "la roche sur yon"):
+		return "la_roche_sur_yon"
+	case strings.Contains(norm, "port la nouvelle"):
+		return "port_la_nouvelle"
+	case strings.Contains(norm, "bourg en bresse"):
+		return "bourg_en_bresse"
+	case strings.Contains(norm, "culmont"):
+		return "culmont"
+	case strings.Contains(norm, "laroche migennes"):
+		return "laroche_migennes"
+	case hasWord(words, "meuse"):
+		return "meuse_tgv"
+	case hasWord(words, "lorraine"):
+		return "lorraine_tgv"
+	}
+
+	// 3. Correspondances directes par nom de ville
+	singleWordNodes := []string{
+		"marseille", "nice", "toulon", "cannes", "avignon", "nimes", "tarascon", "arles",
+		"montpellier", "sete", "agde", "beziers", "narbonne", "perpignan",
+		"vendome", "blois", "poitiers", "niort", "angouleme", "bordeaux", "saintes",
+		"marmande", "agen", "toulouse", "biganos", "morcenx", "dax", "bayonne", "hendaye",
+		"tarbes", "lourdes", "pau", "orthez", "vierzon", "bourges", "chateauroux", "limoges", "brive",
+		"castelnaudary", "carcassonne", "lezignan",
+		"chartres", "laval", "rennes", "guingamp", "morlaix", "landerneau", "brest",
+		"redon", "vannes", "auray", "lorient", "quimperle", "quimper", "sable", "angers", "nantes", "savenay",
+		"reims", "chalons", "metz", "thionville", "toul", "nancy", "sarrebourg", "saverne", "strasbourg",
+		"selestat", "colmar", "mulhouse", "troyes", "chaumont", "dijon", "chalon",
+		"grenoble", "chambery", "annecy",
+		"creil", "longueau", "amiens", "abbeville", "etaples", "boulogne",
+		"arras", "douai", "lille", "lens", "bethune", "hazebrouck", "dunkerque", "valenciennes",
+		"mantes", "vernon", "rouen", "yvetot", "evreux", "bernay", "lisieux", "caen", "bayeux", "carentan", "cherbourg",
+		"montereau", "sens", "montargis", "gien", "nevers", "moulins", "roanne", "vichy", "riom", "brioude", "ales",
+	}
+	for _, key := range singleWordNodes {
+		if hasWord(words, key) {
+			if key == "vendome" {
+				return "vendome_tgv"
+			}
+			return key
+		}
+	}
+
+	return ""
+}
+
+// shortestRailPath calcule le chemin ferroviaire le plus court (Dijkstra) entre deux nœuds du graphe
+func shortestRailPath(start, goal string) []string {
+	initRailGraph()
+	if start == "" || goal == "" || start == goal {
+		return nil
+	}
+
+	dist := make(map[string]float64, len(railNodes))
+	prev := make(map[string]string, len(railNodes))
+	visited := make(map[string]bool, len(railNodes))
+	for k := range railNodes {
+		dist[k] = math.Inf(1)
+	}
+	dist[start] = 0
+
+	for {
+		u := ""
+		best := math.Inf(1)
+		for k, d := range dist {
+			if !visited[k] && d < best {
+				best = d
+				u = k
+			}
+		}
+		if u == "" || u == goal {
+			break
+		}
+		visited[u] = true
+
+		for _, edge := range railGraph[u] {
+			if visited[edge.to] {
+				continue
+			}
+			alt := best + edge.dist
+			if alt < dist[edge.to] {
+				dist[edge.to] = alt
+				prev[edge.to] = u
+			}
+		}
+	}
+
+	if math.IsInf(dist[goal], 1) {
+		return nil
+	}
+
+	var path []string
+	for cur := goal; cur != ""; cur = prev[cur] {
+		path = append(path, cur)
+		if cur == start {
+			break
+		}
+	}
+	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
+		path[i], path[j] = path[j], path[i]
+	}
+	if len(path) <= 2 {
+		return nil
+	}
+	return path[1 : len(path)-1]
+}
+
+// findRailCorridorWaypoints identifie les points de passage ferroviaires réels le long des axes majeurs de France
 func findRailCorridorWaypoints(orig, dest Station) [][2]float64 {
-	isParisOrig := strings.Contains(orig.Name, "Paris")
-	isParisDest := strings.Contains(dest.Name, "Paris")
-
-	isMarseille := strings.Contains(orig.Name, "Marseille") || strings.Contains(dest.Name, "Marseille")
-	isNice := strings.Contains(orig.Name, "Nice") || strings.Contains(dest.Name, "Nice")
-	isToulouse := strings.Contains(orig.Name, "Toulouse") || strings.Contains(dest.Name, "Toulouse")
-	isBordeaux := strings.Contains(orig.Name, "Bordeaux") || strings.Contains(dest.Name, "Bordeaux")
-	isLyon := strings.Contains(orig.Name, "Lyon") || strings.Contains(dest.Name, "Lyon")
-
-	lyonCoord := [2]float64{45.7606, 4.8594}
-	avignonCoord := [2]float64{43.9213, 4.7865}
-	toursCoord := [2]float64{47.3855, 0.7238}
-	bordeauxCoord := [2]float64{44.8259, -0.5567}
-	marseilleCoord := [2]float64{43.3027, 5.3804}
-
-	// Axe Paris - Sud-Est (Marseille / Nice via Lyon et Avignon)
-	if (isParisOrig && isMarseille) || (isParisDest && isMarseille) {
-		return [][2]float64{lyonCoord, avignonCoord}
-	}
-	if (isParisOrig && isNice) || (isParisDest && isNice) {
-		return [][2]float64{lyonCoord, avignonCoord, marseilleCoord}
+	origNode := identifyRailNode(orig)
+	destNode := identifyRailNode(dest)
+	if origNode == "" || destNode == "" || origNode == destNode {
+		return nil
 	}
 
-	// Axe Paris - Sud-Ouest (Toulouse via Tours et Bordeaux)
-	if (isParisOrig && isToulouse) || (isParisDest && isToulouse) {
-		return [][2]float64{toursCoord, bordeauxCoord}
+	midNodes := shortestRailPath(origNode, destNode)
+	if len(midNodes) == 0 {
+		return nil
 	}
 
-	// Axe Paris - Aquitaine (Bordeaux via Tours)
-	if (isParisOrig && isBordeaux) || (isParisDest && isBordeaux) {
-		return [][2]float64{toursCoord}
+	waypoints := make([][2]float64, 0, len(midNodes))
+	for _, key := range midNodes {
+		node, ok := railNodes[key]
+		if !ok {
+			continue
+		}
+		// Éviter les micro-segments à moins de 3 km des gares d'origine ou de destination
+		if haversineDistance(orig.Lat, orig.Lon, node.lat, node.lon) < 3.0 ||
+			haversineDistance(dest.Lat, dest.Lon, node.lat, node.lon) < 3.0 {
+			continue
+		}
+		waypoints = append(waypoints, [2]float64{node.lat, node.lon})
 	}
-
-	// Axe Lyon - Méditerranée
-	if (isLyon && isNice) || (strings.Contains(orig.Name, "Nice") && strings.Contains(dest.Name, "Lyon")) {
-		return [][2]float64{marseilleCoord}
-	}
-
-	return nil
+	return waypoints
 }
 
 // haversineDistance calcule la distance en kilomètres entre 2 coordonnées GPS

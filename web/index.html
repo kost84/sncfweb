@@ -23,38 +23,6 @@
     <link rel="stylesheet" href="css/responsive.css">
 </head>
 <body>
-    <!-- Filtres SVG pour la coloration unifiée et éclatante des voies ferrées -->
-    <svg style="position: absolute; width: 0; height: 0; overflow: hidden;" aria-hidden="true" version="1.1" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <!-- 1. Filtre Cyan Électrique : projette toute voie en rgb(0, 210, 255) -->
-        <filter id="rail-filter-cyan" color-interpolation-filters="sRGB">
-          <feColorMatrix type="matrix" values="
-            0 0 0 0 0.00
-            0 0 0 0 0.82
-            0 0 0 0 1.00
-            0.3 0.59 0.11 0 0" />
-        </filter>
-
-        <!-- 2. Filtre Ambre TGV : projette toute voie en rgb(245, 158, 11) -->
-        <filter id="rail-filter-amber" color-interpolation-filters="sRGB">
-          <feColorMatrix type="matrix" values="
-            0 0 0 0 0.96
-            0 0 0 0 0.62
-            0 0 0 0 0.04
-            0.3 0.59 0.11 0 0" />
-        </filter>
-
-        <!-- 3. Filtre Vert Émeraude : projette toute voie en rgb(16, 185, 129) -->
-        <filter id="rail-filter-emerald" color-interpolation-filters="sRGB">
-          <feColorMatrix type="matrix" values="
-            0 0 0 0 0.06
-            0 0 0 0 0.73
-            0 0 0 0 0.50
-            0.3 0.59 0.11 0 0" />
-        </filter>
-      </defs>
-    </svg>
-
     <div class="app-layout">
         <!-- Barre supérieure de navigation & KPIs -->
         <header class="app-header">
@@ -148,7 +116,7 @@
             <section id="mapView" class="view-panel active">
                 <div id="map" class="leaflet-map"></div>
                 
-                <!-- Contrôles flottants de la carte : Sélecteur Satellite / Carte Sombre & Couleur Rails -->
+                <!-- Contrôles flottants de la carte : Sélecteur Satellite / Carte Sombre -->
                 <div class="map-layer-switcher">
                     <div class="switcher-group">
                         <button class="switcher-btn active" id="btnLayerDark" data-layer="dark" title="Fond sombre sans route automobile">
@@ -160,25 +128,22 @@
                             <span>Vue Satellite</span>
                         </button>
                     </div>
-                    <div class="rail-color-picker">
-                        <span class="picker-label">Rails :</span>
-                        <button class="color-dot-btn active color-cyan" data-color="cyan" title="Rails Cyan Électrique"></button>
-                        <button class="color-dot-btn color-amber" data-color="amber" title="Rails Ambre TGV"></button>
-                        <button class="color-dot-btn color-emerald" data-color="emerald" title="Rails Émeraude"></button>
-                    </div>
-                    <div class="france-territory-tag" title="Territoire français isolé - Pays frontaliers masqués">
-                        <span class="france-flag">🇫🇷</span> France Uniquement
-                    </div>
                 </div>
 
                 <!-- Légende de la carte -->
                 <div class="map-legend">
-                    <div class="legend-header">Légende du réseau</div>
+                    <div class="legend-header">Trafic en direct</div>
                     <div class="legend-item"><span class="badge-dot on-time"></span> À l'heure (< 3 min)</div>
                     <div class="legend-item"><span class="badge-dot delayed-low"></span> Retard modéré (3-15 min)</div>
                     <div class="legend-item"><span class="badge-dot delayed-high"></span> Retard important (> 15 min)</div>
                     <div class="legend-item"><span class="badge-dot cancelled"></span> Train Supprimé</div>
-                    <div class="legend-item"><span class="rail-line-sample" id="legendRailSample"></span> Voies ferrées actives</div>
+
+                    <div class="legend-divider"></div>
+                    <div class="legend-header">Voies ferrées (OpenRailwayMap)</div>
+                    <div class="legend-item"><span class="rail-line-sample rail-lgv"></span> LGV / TGV</div>
+                    <div class="legend-item"><span class="rail-line-sample rail-main"></span> Lignes classiques (Intercités / TGV)</div>
+                    <div class="legend-item"><span class="rail-line-sample rail-regional"></span> Lignes régionales (TER)</div>
+                    <div class="legend-item"><span class="rail-line-sample rail-secondary"></span> Périurbaines &amp; secondaires</div>
                 </div>
 
                 <!-- Tiroir latéral pour détail du train sélectionné -->

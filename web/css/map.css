@@ -40,19 +40,31 @@
     color: var(--text-secondary);
 }
 
-.badge-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    display: inline-block;
+.legend-item:last-child {
+    margin-bottom: 0;
 }
 
-.badge-dot.on-time { background: var(--green-ontime); box-shadow: 0 0 6px var(--green-ontime); }
-.badge-dot.delayed-low { background: var(--orange-delayed); }
-.badge-dot.delayed-high { background: var(--red-cancelled); box-shadow: 0 0 6px var(--red-cancelled); }
-.badge-dot.cancelled { background: #64748b; }
+.legend-divider {
+    height: 1px;
+    background: var(--border-color);
+    margin: 10px 0 8px 0;
+}
 
-/* Sélecteur flottant de couches & coloration des voies */
+.badge-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.5px solid #ffffff;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.badge-dot.on-time { background: #10b981; }
+.badge-dot.delayed-low { background: #f59e0b; }
+.badge-dot.delayed-high { background: #ef4444; }
+.badge-dot.cancelled { background: #ef4444; }
+
+/* Sélecteur flottant de couches cartographiques */
 .map-layer-switcher {
     position: absolute;
     top: 18px;
@@ -103,96 +115,38 @@
     box-shadow: 0 2px 8px rgba(0, 136, 204, 0.4);
 }
 
-.rail-color-picker {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    border-left: 1px solid var(--border-color);
-    padding-left: 10px;
-}
-
-.picker-label {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-
-.color-dot-btn {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    border: 2px solid transparent;
-    cursor: pointer;
-    transition: transform 0.15s ease, border-color 0.15s ease;
-}
-
-.color-dot-btn:hover {
-    transform: scale(1.25);
-}
-
-.color-dot-btn.active {
-    border-color: #fff;
-    transform: scale(1.2);
-    box-shadow: 0 0 8px currentColor;
-}
-
-.color-dot-btn.color-cyan { background: #00d2ff; color: #00d2ff; }
-.color-dot-btn.color-amber { background: #f59e0b; color: #f59e0b; }
-.color-dot-btn.color-emerald { background: #10b981; color: #10b981; }
-
-.france-territory-tag {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #93c5fd;
-    background: rgba(30, 58, 138, 0.35);
-    border: 1px solid rgba(59, 130, 246, 0.4);
-    border-radius: 6px;
-    padding: 4px 8px;
-    letter-spacing: 0.3px;
-    white-space: nowrap;
-}
-
 /* ==========================================================================
-   Coloration éclatante des voies ferrées (OpenRailwayMap via filtres SVG)
+   Couche ferroviaire OpenRailwayMap (rendu sobre et désaturé)
    ========================================================================== */
 .railway-tiles {
     pointer-events: none;
-    transition: filter 0.25s ease;
-}
-
-/* 1. Voies ferrées Cyan Électrique */
-.railway-tiles.railway-cyan,
-.railway-tiles.railway-cyan img {
-    filter: url(#rail-filter-cyan);
-    opacity: 0.88;
-}
-
-/* 2. Voies ferrées Ambre TGV */
-.railway-tiles.railway-amber,
-.railway-tiles.railway-amber img {
-    filter: url(#rail-filter-amber);
-    opacity: 0.88;
-}
-
-/* 3. Voies ferrées Vert Émeraude */
-.railway-tiles.railway-emerald,
-.railway-tiles.railway-emerald img {
-    filter: url(#rail-filter-emerald);
-    opacity: 0.88;
+    filter: saturate(0.6) brightness(0.92);
 }
 
 .rail-line-sample {
     width: 18px;
     height: 3px;
-    background: #00d2ff;
-    box-shadow: 0 0 6px #00d2ff;
     border-radius: 2px;
-    transition: background 0.3s ease, box-shadow 0.3s ease;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.rail-line-sample.rail-lgv {
+    height: 4px;
+    background: #e11d48;
+}
+
+.rail-line-sample.rail-main {
+    background: #ff6b00;
+}
+
+.rail-line-sample.rail-regional {
+    background: #facc15;
+}
+
+.rail-line-sample.rail-secondary {
+    height: 2px;
+    background: #94a3b8;
 }
 
 /* Tiroir latéral de détail du train sélectionné */
@@ -332,8 +286,8 @@
 }
 
 .train-pin-wrapper {
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -341,19 +295,20 @@
 }
 
 .train-pin {
-    width: 18px;
-    height: 18px;
+    width: 15px;
+    height: 15px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 2px solid #ffffff;
+    border: 1.5px solid #ffffff;
+    box-shadow: none;
     cursor: pointer;
     transition: transform 0.15s ease;
 }
 
 .train-pin:hover {
-    transform: scale(1.35);
+    transform: scale(1.25);
 }
 
 .leaflet-popup-content-wrapper {

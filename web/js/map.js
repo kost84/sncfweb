@@ -9,7 +9,6 @@ const TrainMap = {
     satelliteLayer: null,
     currentBase: 'dark', // 'dark' | 'satellite'
     railLayer: null,
-    railColor: 'cyan', // 'cyan' | 'amber' | 'emerald'
     maskLayer: null,
     trainsLayer: null,
     stationsLayer: null,
@@ -89,14 +88,14 @@ const TrainMap = {
             }).addTo(this.map);
         }
 
-        // 5. Voies ferrées (OpenRailwayMap) avec coloration vive personnalisée et zéro route automobile
+        // 5. Voies ferrées (OpenRailwayMap - rendu sobre et lisible : LGV/TGV, Intercités, TER, périurbaines)
         this.railLayer = L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', {
             attribution: 'Voies ferrées &copy; <a href="https://www.openrailwaymap.org">OpenRailwayMap</a>',
             bounds: this.FRANCE_BOUNDS, // Ne charge aucune voie ferrée hors de France
             maxZoom: 18,
-            opacity: 0.95,
+            opacity: 0.68,
             pane: 'railPane',
-            className: 'railway-tiles railway-' + this.railColor
+            className: 'railway-tiles'
         }).addTo(this.map);
 
         // Groupes de couches métier
@@ -116,17 +115,17 @@ const TrainMap = {
             return {
                 fillColor: '#070a0f',
                 fillOpacity: 0.92, // Masque obscurcissant les pays voisins en vue satellite
-                color: '#00d2ff',  // Liseré frontière cyan éclatant
-                weight: 2.5,
-                opacity: 0.95
+                color: '#334155',
+                weight: 1.5,
+                opacity: 0.8
             };
         } else {
             return {
                 fillColor: '#090d16', // Fond sombre 100% opaque masquant totalement les pays limitrophes
                 fillOpacity: 1.0,
-                color: '#00d2ff',     // Liseré frontière néon
-                weight: 2,
-                opacity: 0.85
+                color: '#334155',
+                weight: 1.5,
+                opacity: 0.8
             };
         }
     },
@@ -159,48 +158,12 @@ const TrainMap = {
         });
     },
 
-    // Changement de couleur des voies ferrées en direct
-    setRailColor(color) {
-        this.railColor = color;
-        const container = this.railLayer ? this.railLayer.getContainer() : null;
-        if (container) {
-            container.className = container.className
-                .replace(/railway-(cyan|amber|emerald)/g, '')
-                .trim();
-            container.classList.add('railway-' + color);
-        }
-
-        // Mettre à jour l'échantillon de la légende
-        const sample = document.getElementById('legendRailSample');
-        if (sample) {
-            const colors = {
-                cyan: '#00d2ff',
-                amber: '#f59e0b',
-                emerald: '#10b981'
-            };
-            sample.style.background = colors[color] || '#00d2ff';
-            sample.style.boxShadow = `0 0 6px ${colors[color] || '#00d2ff'}`;
-        }
-
-        // Mettre à jour l'état actif des pastilles
-        document.querySelectorAll('.color-dot-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.color === color);
-        });
-    },
-
     bindLayerSwitcherEvents() {
         const btnDark = document.getElementById('btnLayerDark');
         const btnSat = document.getElementById('btnLayerSatellite');
 
         if (btnDark) btnDark.addEventListener('click', () => this.setBaseLayer('dark'));
         if (btnSat) btnSat.addEventListener('click', () => this.setBaseLayer('satellite'));
-
-        document.querySelectorAll('.color-dot-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const color = e.currentTarget.dataset.color;
-                if (color) this.setRailColor(color);
-            });
-        });
     },
 
     bindEvents() {
@@ -233,16 +196,16 @@ const TrainMap = {
                     if (!s.name || s.name.length < 3) return;
 
                     const isMajor = s.segment === 'A';
-                    const radius = isMajor ? 5 : 3;
-                    const color = isMajor ? '#38bdf8' : '#94a3b8';
+                    const radius = isMajor ? 4.5 : 2.5;
+                    const color = isMajor ? '#cbd5e1' : '#64748b';
 
                     const marker = L.circleMarker([s.lat, s.lon], {
                         radius: radius,
                         fillColor: color,
                         color: '#0f172a',
-                        weight: 2,
+                        weight: 1.5,
                         opacity: 1,
-                        fillOpacity: 0.9
+                        fillOpacity: 0.85
                     });
 
                     const popupContent = `
@@ -267,11 +230,18 @@ const TrainMap = {
     updateTrains(trains) {
         if (!trains) return;
         
-        // Filtrer les trains strictement dans les frontières françaises
-        this.allTrains = trains.filter(t => {
-            return t.current_lat >= 41.2 && t.current_lat <= 51.3 &&
-                   t.current_lon >= -5.5 && t.current_lon <= 9.8;
-        });
+        // Filtrer les trains strictement dans les frontières françaises et ancrer la position backend
+        this.allTrains = trains
+            .filter(t => {
+                return t.current_lat >= 41.2 && t.current_lat <= 51.3 &&
+                       t.current_lon >= -5.5 && t.current_lon <= 9.8;
+            })
+            .map(t => ({
+                ...t,
+                _baseLat: t.current_lat,
+                _baseLon: t.current_lon,
+                _driftSec: 0
+            }));
 
         // Mettre à jour l'affichage sur la zone visible actuelle
         this.cullAndRenderVisibleTrains();
@@ -299,17 +269,16 @@ const TrainMap = {
 
             let marker = this.visibleMarkers.get(t.train_number);
             if (!marker) {
-                // Créer le marqueur DOM
+                // Créer le marqueur DOM sobre et net (sans halo néon)
                 let statusColor = '#10b981';
-                if (t.is_cancelled) statusColor = '#ef4444';
-                else if (t.delay_minutes > 15) statusColor = '#ef4444';
-                else if (t.delay_minutes > 3) statusColor = '#f97316';
+                if (t.is_cancelled || t.delay_minutes > 15) statusColor = '#ef4444';
+                else if (t.delay_minutes > 3) statusColor = '#f59e0b';
 
                 const iconHtml = `
                     <div class="train-pin-wrapper" id="pin-${t.train_number}" style="transform: rotate(${t.bearing}deg);" title="Train ${t.train_number}">
-                        <div class="train-pin" style="background-color: ${statusColor}; box-shadow: 0 0 8px ${statusColor};">
-                            <svg viewBox="0 0 24 24" width="12" height="12" fill="#ffffff">
-                                <polygon points="12,2 22,22 12,17 2,22"/>
+                        <div class="train-pin" style="background-color: ${statusColor};">
+                            <svg viewBox="0 0 24 24" width="9" height="9" fill="#ffffff" aria-hidden="true">
+                                <polygon points="12,3 20,20 12,16 4,20"/>
                             </svg>
                         </div>
                     </div>
@@ -318,19 +287,23 @@ const TrainMap = {
                 const trainIcon = L.divIcon({
                     className: 'custom-train-icon',
                     html: iconHtml,
-                    iconSize: [22, 22],
-                    iconAnchor: [11, 11]
+                    iconSize: [18, 18],
+                    iconAnchor: [9, 9]
                 });
 
                 marker = L.marker([t.current_lat, t.current_lon], { icon: trainIcon });
                 marker.trainData = t;
-                marker.on('click', () => this.selectTrain(t));
+                marker.on('click', () => this.selectTrain(marker.trainData));
                 this.trainsLayer.addLayer(marker);
                 this.visibleMarkers.set(t.train_number, marker);
             } else {
-                // Marqueur déjà existant : mise à jour position
+                // Marqueur déjà existant : mise à jour position et orientation backend
                 marker.setLatLng([t.current_lat, t.current_lon]);
                 marker.trainData = t;
+                const pin = document.getElementById(`pin-${t.train_number}`);
+                if (pin) {
+                    pin.style.transform = `rotate(${t.bearing}deg)`;
+                }
             }
         });
 
@@ -343,30 +316,49 @@ const TrainMap = {
         }
     },
 
-    // 5. Animation continue de déplacement des trains sur les rails (Dead Reckoning 60 FPS)
+    // 5. Micro-animation bornée à vitesse réelle (1x) le long du cap backend sans dérive hors des rails
     startMovementAnimation() {
+        const MAX_DRIFT_SEC = 20.0;
+
         const animate = (timestamp) => {
             if (!this.lastAnimTime) this.lastAnimTime = timestamp;
             const deltaSec = (timestamp - this.lastAnimTime) / 1000.0;
             this.lastAnimTime = timestamp;
 
-            // Déplacer les trains de façon continue et réaliste selon leur vitesse
+            // Micro-avancement à vitesse réelle 1x, strictement borné entre deux rafraîchissements backend
             if (deltaSec > 0 && deltaSec < 1.0 && this.allTrains.length > 0) {
                 this.allTrains.forEach(t => {
-                    if (t.is_cancelled) return;
+                    if (t.is_cancelled || t.progress >= 0.95 || typeof t.bearing !== 'number') return;
 
-                    // Vitesse en degrés par seconde
-                    // 1 degré de latitude ≈ 111.32 km
-                    // Facteur d'animation pour rendre le mouvement nettement perceptible et vivant à l'échelle de la carte
-                    const speedKmh = (t.estimated_speed_kmh || 140) * 12;
+                    const currentDrift = t._driftSec || 0;
+                    if (currentDrift >= MAX_DRIFT_SEC) return;
+
+                    const stepSec = Math.min(deltaSec, MAX_DRIFT_SEC - currentDrift);
+                    if (stepSec <= 0) return;
+
+                    // Vitesse réelle 1x en degrés par seconde (1° de latitude ≈ 111.32 km)
+                    const speedKmh = t.estimated_speed_kmh || 140;
                     const speedDegPerSec = (speedKmh / 3600.0) / 111.32;
-                    
-                    const rad = (t.bearing * Math.PI) / 180.0;
-                    const dLat = Math.cos(rad) * speedDegPerSec * deltaSec;
-                    const dLon = (Math.sin(rad) * speedDegPerSec * deltaSec) / Math.cos((t.current_lat * Math.PI) / 180.0);
 
-                    t.current_lat += dLat;
-                    t.current_lon += dLon;
+                    const rad = (t.bearing * Math.PI) / 180.0;
+                    const dLat = Math.cos(rad) * speedDegPerSec * stepSec;
+                    const cosLat = Math.cos((t.current_lat * Math.PI) / 180.0);
+                    const dLon = cosLat > 0.1 ? (Math.sin(rad) * speedDegPerSec * stepSec) / cosLat : 0;
+
+                    const nextLat = t.current_lat + dLat;
+                    const nextLon = t.current_lon + dLon;
+
+                    // Rester strictement dans les frontières françaises et ne pas dépasser la destination
+                    if (nextLat < 41.2 || nextLat > 51.3 || nextLon < -5.5 || nextLon > 9.8) return;
+                    if (t.dest_lat && t.dest_lon) {
+                        const prevDistSq = Math.pow(t.dest_lat - t.current_lat, 2) + Math.pow(t.dest_lon - t.current_lon, 2);
+                        const nextDistSq = Math.pow(t.dest_lat - nextLat, 2) + Math.pow(t.dest_lon - nextLon, 2);
+                        if (nextDistSq >= prevDistSq) return;
+                    }
+
+                    t.current_lat = nextLat;
+                    t.current_lon = nextLon;
+                    t._driftSec = currentDrift + stepSec;
 
                     // Mettre à jour le marqueur visuel s'il est affiché à l'écran
                     const marker = this.visibleMarkers.get(t.train_number);
@@ -399,8 +391,8 @@ const TrainMap = {
                 [t.current_lat, t.current_lon],
                 [t.dest_lat, t.dest_lon]
             ], {
-                color: '#38bdf8',
-                weight: 4,
+                color: '#94a3b8',
+                weight: 2.5,
                 opacity: 0.85,
                 dashArray: '6, 8'
             });
@@ -408,18 +400,18 @@ const TrainMap = {
             this.routeLayer.addLayer(pathLine);
 
             const origMarker = L.circleMarker([t.origin_lat, t.origin_lon], {
-                radius: 6,
+                radius: 5,
                 fillColor: '#10b981',
                 color: '#ffffff',
-                weight: 2,
+                weight: 1.5,
                 fillOpacity: 1
             }).bindTooltip(`Départ : ${t.origin_name}`);
 
             const destMarker = L.circleMarker([t.dest_lat, t.dest_lon], {
-                radius: 6,
+                radius: 5,
                 fillColor: '#ef4444',
                 color: '#ffffff',
-                weight: 2,
+                weight: 1.5,
                 fillOpacity: 1
             }).bindTooltip(`Terminus : ${t.dest_name}`);
 

@@ -280,3 +280,176 @@ func TestFetchStationTimetable_ExpiredCacheFallbackAndTTL45s(t *testing.T) {
 		t.Errorf("Attendu données rafraîchies, got %q", got.Source)
 	}
 }
+
+func TestFindRailCorridorWaypoints_AllMajorAxes(t *testing.T) {
+	// Vérifier que "Paris - Gare de Lyon" n'est pas confondu avec "Lyon"
+	if got := identifyRailNode(Station{Name: "Paris - Gare de Lyon"}); got != "paris_lyon" {
+		t.Errorf("identifyRailNode('Paris - Gare de Lyon') = %q, attendu 'paris_lyon'", got)
+	}
+	if got := identifyRailNode(Station{Name: "Lyon Part-Dieu"}); got != "lyon" {
+		t.Errorf("identifyRailNode('Lyon Part-Dieu') = %q, attendu 'lyon'", got)
+	}
+	if got := identifyRailNode(Station{Name: "Montauban-de-Bretagne"}); got != "" {
+		t.Errorf("identifyRailNode('Montauban-de-Bretagne') = %q, attendu vide", got)
+	}
+
+	cases := []struct {
+		name     string
+		orig     Station
+		dest     Station
+		mustPass []string // Nœuds intermédiaires attendus dans l'ordre
+	}{
+		{
+			name:     "Paris - Lyon - Nice (PLM)",
+			orig:     Station{Name: "Paris - Gare de Lyon", Lat: 48.8443, Lon: 2.3734},
+			dest:     Station{Name: "Nice Ville", Lat: 43.7045, Lon: 7.2618},
+			mustPass: []string{"valence_tgv", "avignon", "marseille", "toulon", "cannes"},
+		},
+		{
+			name:     "Nice - Paris (sens inverse ordonné)",
+			orig:     Station{Name: "Nice Ville", Lat: 43.7045, Lon: 7.2618},
+			dest:     Station{Name: "Paris - Gare de Lyon", Lat: 48.8443, Lon: 2.3734},
+			mustPass: []string{"cannes", "toulon", "marseille", "avignon", "valence_tgv"},
+		},
+		{
+			name:     "Paris - Perpignan",
+			orig:     Station{Name: "Paris - Gare de Lyon", Lat: 48.8443, Lon: 2.3734},
+			dest:     Station{Name: "Perpignan", Lat: 42.6963, Lon: 2.8797},
+			mustPass: []string{"avignon", "nimes", "montpellier", "narbonne"},
+		},
+		{
+			name:     "Paris Montparnasse - Hendaye (Sud-Ouest SEA)",
+			orig:     Station{Name: "Paris - Montparnasse", Lat: 48.8412, Lon: 2.3205},
+			dest:     Station{Name: "Hendaye", Lat: 43.35313, Lon: -1.78172},
+			mustPass: []string{"tours", "poitiers", "angouleme", "bordeaux", "dax", "bayonne"},
+		},
+		{
+			name:     "Paris Austerlitz - Toulouse (POLT Intercités)",
+			orig:     Station{Name: "Paris - Austerlitz", Lat: 48.8419, Lon: 2.3662},
+			dest:     Station{Name: "Toulouse Matabiau", Lat: 43.61121, Lon: 1.45362},
+			mustPass: []string{"orleans", "vierzon", "limoges", "brive", "montauban"},
+		},
+		{
+			name:     "Paris - Brest (Ouest)",
+			orig:     Station{Name: "Paris - Montparnasse", Lat: 48.8412, Lon: 2.3205},
+			dest:     Station{Name: "Brest", Lat: 48.38811, Lon: -4.47890},
+			mustPass: []string{"le_mans", "laval", "rennes", "saint_brieuc", "morlaix"},
+		},
+		{
+			name:     "Paris - Quimper (Bretagne Sud)",
+			orig:     Station{Name: "Paris - Montparnasse", Lat: 48.8412, Lon: 2.3205},
+			dest:     Station{Name: "Quimper", Lat: 47.99446, Lon: -4.09210},
+			mustPass: []string{"le_mans", "rennes", "vannes", "lorient"},
+		},
+		{
+			name:     "Paris - Saint-Nazaire",
+			orig:     Station{Name: "Paris - Montparnasse", Lat: 48.8412, Lon: 2.3205},
+			dest:     Station{Name: "Saint-Nazaire", Lat: 47.28641, Lon: -2.21110},
+			mustPass: []string{"le_mans", "angers", "nantes", "savenay"},
+		},
+		{
+			name:     "Paris - Strasbourg (LGV Est)",
+			orig:     Station{Name: "Paris - Gare de l'Est", Lat: 48.8763, Lon: 2.3590},
+			dest:     Station{Name: "Strasbourg Ville", Lat: 48.5851, Lon: 7.7345},
+			mustPass: []string{"champagne_ardenne_tgv", "meuse_tgv", "lorraine_tgv", "sarrebourg"},
+		},
+		{
+			name:     "Paris - Mulhouse (Ligne 4 Intercités)",
+			orig:     Station{Name: "Paris - Gare de l'Est", Lat: 48.8763, Lon: 2.3590},
+			dest:     Station{Name: "Mulhouse Ville", Lat: 47.7428, Lon: 7.3432},
+			mustPass: []string{"troyes", "chaumont", "culmont", "belfort"},
+		},
+		{
+			name:     "Paris - Dunkerque (Nord)",
+			orig:     Station{Name: "Paris - Gare du Nord", Lat: 48.8809, Lon: 2.3553},
+			dest:     Station{Name: "Dunkerque", Lat: 51.03047, Lon: 2.36896},
+			mustPass: []string{"haute_picardie_tgv", "arras", "lens", "hazebrouck"},
+		},
+		{
+			name:     "Paris - Boulogne - Calais (Côte Picarde)",
+			orig:     Station{Name: "Paris - Gare du Nord", Lat: 48.8809, Lon: 2.3553},
+			dest:     Station{Name: "Boulogne-sur-Mer", Lat: 50.71570, Lon: 1.60964},
+			mustPass: []string{"creil", "amiens", "abbeville", "etaples"},
+		},
+		{
+			name:     "Paris - Calais-Fréthun (LGV Nord via Lille)",
+			orig:     Station{Name: "Paris - Gare du Nord", Lat: 48.8809, Lon: 2.3553},
+			dest:     Station{Name: "Calais - Fréthun", Lat: 50.90122, Lon: 1.81089},
+			mustPass: []string{"haute_picardie_tgv", "arras", "lille"},
+		},
+		{
+			name:     "Paris - Le Havre (Normandie Seine)",
+			orig:     Station{Name: "Paris - Saint-Lazare", Lat: 48.8767, Lon: 2.3252},
+			dest:     Station{Name: "Le Havre", Lat: 49.49300, Lon: 0.12568},
+			mustPass: []string{"mantes", "vernon", "rouen", "yvetot"},
+		},
+		{
+			name:     "Paris - Cherbourg (Normandie Cotentin)",
+			orig:     Station{Name: "Paris - Saint-Lazare", Lat: 48.8767, Lon: 2.3252},
+			dest:     Station{Name: "Cherbourg", Lat: 49.63350, Lon: -1.62152},
+			mustPass: []string{"mantes", "evreux", "lisieux", "caen", "bayeux", "carentan"},
+		},
+		{
+			name:     "Transversal Sud Bordeaux - Marseille",
+			orig:     Station{Name: "Bordeaux Saint-Jean", Lat: 44.8259, Lon: -0.5567},
+			dest:     Station{Name: "Marseille Saint-Charles", Lat: 43.3027, Lon: 5.3804},
+			mustPass: []string{"agen", "toulouse", "carcassonne", "narbonne", "montpellier", "nimes", "arles"},
+		},
+		{
+			name:     "Sillon Rhodanien & Grand Est Lyon - Metz",
+			orig:     Station{Name: "Lyon Part-Dieu", Lat: 45.7606, Lon: 4.8594},
+			dest:     Station{Name: "Metz Ville", Lat: 49.1097, Lon: 6.1770},
+			mustPass: []string{"macon", "chalon", "dijon", "culmont", "toul", "nancy"},
+		},
+		{
+			name:     "Lyon - Annecy via Chambéry",
+			orig:     Station{Name: "Lyon Part-Dieu", Lat: 45.7606, Lon: 4.8594},
+			dest:     Station{Name: "Annecy", Lat: 45.9016, Lon: 6.1215},
+			mustPass: []string{"saint_quentin_fallavier", "chambery", "aix_les_bains"},
+		},
+		{
+			name:     "Paris - Clermont-Ferrand (Bourbonnais)",
+			orig:     Station{Name: "Paris - Bercy", Lat: 48.83917, Lon: 2.38278},
+			dest:     Station{Name: "Clermont-Ferrand", Lat: 45.77895, Lon: 3.10054},
+			mustPass: []string{"montargis", "nevers", "moulins", "vichy"},
+		},
+		{
+			name:     "Clermont-Ferrand - Nîmes (Cévennes)",
+			orig:     Station{Name: "Clermont-Ferrand", Lat: 45.77895, Lon: 3.10054},
+			dest:     Station{Name: "Nîmes", Lat: 43.83229, Lon: 4.36585},
+			mustPass: []string{"brioude", "ales"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			origNode := identifyRailNode(tc.orig)
+			destNode := identifyRailNode(tc.dest)
+			mid := shortestRailPath(origNode, destNode)
+			if len(mid) == 0 {
+				t.Fatalf("Aucun chemin trouvé entre %q (%s) et %q (%s)", tc.orig.Name, origNode, tc.dest.Name, destNode)
+			}
+
+			// Vérifier l'ordre des nœuds clés
+			idx := 0
+			for _, node := range mid {
+				if idx < len(tc.mustPass) && node == tc.mustPass[idx] {
+					idx++
+				}
+			}
+			if idx != len(tc.mustPass) {
+				t.Errorf("Nœuds attendus %v dans l'ordre, obtenu %v", tc.mustPass, mid)
+			}
+
+			// Vérifier que findRailCorridorWaypoints et interpolateRailPosition produisent des points valides en France
+			wps := findRailCorridorWaypoints(tc.orig, tc.dest)
+			if len(wps) == 0 {
+				t.Fatalf("findRailCorridorWaypoints a renvoyé vide")
+			}
+			lat, lon, _ := interpolateRailPosition(tc.orig, tc.dest, 0.5)
+			if lat < 42.0 || lat > 51.5 || lon < -5.0 || lon > 8.5 {
+				t.Errorf("Position interpolée hors France métropolitaine: %.4f, %.4f", lat, lon)
+			}
+		})
+	}
+}
