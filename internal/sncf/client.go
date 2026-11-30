@@ -6,6 +6,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -13,12 +14,22 @@ import (
 )
 
 const (
-	defaultBaseURL     = "https://api.trainnomade.fr"
-	stationCacheTTL    = 45 * time.Second
-	maxFetchAttempts   = 4
-	retryBaseBackoffMs = 600
-	retryJitterMaxMs   = 300
+	defaultBaseURL         = "https://api.trainnomade.fr"
+	stationCacheTTL        = 45 * time.Second
+	maxFetchAttempts       = 4
+	retryBaseBackoffMs     = 600
+	retryJitterMaxMs       = 300
+	maxStationCacheEntries = 500
+	maxResponseBodyBytes   = 5 << 20
+	maxGlobalFeedBytes     = 16 << 20
 )
+
+var validUICRe = regexp.MustCompile(`^[0-9]{5,12}(,[0-9]{5,12})*$`)
+
+// IsValidUIC valide le format d'un ou plusieurs codes UIC séparés par des virgules.
+func IsValidUIC(uic string) bool {
+	return len(uic) <= 64 && validUICRe.MatchString(uic)
+}
 
 type cachedTimetable struct {
 	data      *StationTimetable
@@ -136,6 +147,9 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 	if station.QueryUIC != "" {
 		queryCode = station.QueryUIC
 	}
+	if !IsValidUIC(queryCode) {
+		return nil, fmt.Errorf("code UIC invalide")
+	}
 
 	// 1. Vérification du cache mémoire (TTL 45s)
 	c.cacheMu.RLock()
@@ -163,7 +177,7 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		return nil, fmt.Errorf("l'API SNCF a répondu avec le statut HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		if exists {
 			return entry.data, nil
@@ -315,8 +329,24 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		return timetable.Arrivals[i].RawTimestamp < timetable.Arrivals[j].RawTimestamp
 	})
 
-	// Sauvegarde en cache
+	// Sauvegarde en cache (avec purge si capacité atteinte)
 	c.cacheMu.Lock()
+	if len(c.cache) >= maxStationCacheEntries {
+		now := time.Now()
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range c.cache {
+			if now.Sub(v.timestamp) >= stationCacheTTL {
+				delete(c.cache, k)
+			} else if oldestKey == "" || v.timestamp.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.timestamp
+			}
+		}
+		if len(c.cache) >= maxStationCacheEntries && oldestKey != "" {
+			delete(c.cache, oldestKey)
+		}
+	}
 	c.cache[queryCode] = cachedTimetable{
 		data:      timetable,
 		timestamp: time.Now(),
@@ -361,7 +391,7 @@ func (c *APIClient) FetchGlobalTrainsFeed() (*RawSNCFGlobalFeed, error) {
 		return nil, fmt.Errorf("sncf.json code retour: %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGlobalFeedBytes))
 	if err != nil {
 		return nil, fmt.Errorf("erreur lecture sncf.json: %w", err)
 	}

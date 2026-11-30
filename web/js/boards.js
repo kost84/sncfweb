@@ -138,7 +138,8 @@ const Boards = {
         } catch (err) {
             console.error('Erreur chargement horaires:', err);
             if (tbody) {
-                tbody.innerHTML = `<tr><td colspan="6" class="loading-cell loading-error">Impossible de charger les horaires en direct pour cette gare (${err.message})</td></tr>`;
+                const safeErr = this.escapeHtml(err && err.message ? err.message : 'erreur inconnue');
+                tbody.innerHTML = `<tr><td colspan="6" class="loading-cell loading-error">Impossible de charger les horaires en direct pour cette gare (${safeErr})</td></tr>`;
             }
         }
     },
@@ -165,40 +166,45 @@ const Boards = {
         let html = '';
         passages.forEach(p => {
             const isCancelled = p.status === 'CANCELLED';
-            const isDelayed = p.delay_minutes > 0;
+            const delayMin = Number(p.delay_minutes) || 0;
+            const isDelayed = delayMin > 0;
             
             let statusBadge = '';
             if (isCancelled) {
                 statusBadge = `<span class="status-badge cancelled">Supprimé</span>`;
             } else if (isDelayed) {
-                statusBadge = `<span class="status-badge delayed">Retard +${p.delay_minutes} min</span>`;
-            } else if (p.delay_minutes < 0) {
-                statusBadge = `<span class="status-badge on-time">Avance ${-p.delay_minutes} min</span>`;
+                statusBadge = `<span class="status-badge delayed">Retard +${delayMin} min</span>`;
+            } else if (delayMin < 0) {
+                statusBadge = `<span class="status-badge on-time">Avance ${-delayMin} min</span>`;
             } else {
                 statusBadge = `<span class="status-badge on-time">À l'heure</span>`;
             }
 
             // Affichage de la voie / quai
             const trackHtml = p.track 
-                ? `<span class="track-box">${p.track}</span>`
+                ? `<span class="track-box">${this.escapeHtml(p.track)}</span>`
                 : `<span class="track-empty">--</span>`;
 
             // Destination ou Origine
             const stationTarget = this.currentTab === 'departures' 
-                ? (p.dest_name || `Gare ${p.dest_uic}`)
-                : (p.origin_name || `Gare ${p.origin_uic}`);
+                ? (p.dest_name || `Gare ${p.dest_uic || ''}`)
+                : (p.origin_name || `Gare ${p.origin_uic || ''}`);
 
             // Heure estimée si retard
-            let timeHtml = `<span class="time-scheduled">${p.scheduled_time}</span>`;
+            let timeHtml = `<span class="time-scheduled">${this.escapeHtml(p.scheduled_time)}</span>`;
             if (isDelayed) {
-                timeHtml += ` <span class="time-estimated">${p.estimated_time}</span>`;
+                timeHtml += ` <span class="time-estimated">${this.escapeHtml(p.estimated_time)}</span>`;
             }
+
+            const safeTrainNum = this.escapeHtml(p.train_number);
+            const safeTypeClass = String(p.type || '').replace(/[^A-Za-z0-9_-]/g, '');
+            const safeTypeText = this.escapeHtml(p.type);
 
             html += `
                 <tr class="board-row ${isCancelled ? 'row-cancelled' : ''}">
                     <td class="col-time"><div class="time-box">${timeHtml}</div></td>
-                    <td class="col-train">N° ${p.train_number}</td>
-                    <td class="col-type"><span class="type-pill ${p.type}">${p.type}</span></td>
+                    <td class="col-train">N° ${safeTrainNum}</td>
+                    <td class="col-type"><span class="type-pill ${safeTypeClass}">${safeTypeText}</span></td>
                     <td class="col-dest">${this.escapeHtml(stationTarget)}</td>
                     <td class="col-track">${trackHtml}</td>
                     <td class="col-status">${statusBadge}</td>
@@ -226,10 +232,12 @@ const Boards = {
     },
 
     escapeHtml(text) {
-        if (!text) return '';
+        if (text === null || text === undefined) return '';
         const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+        div.textContent = String(text);
+        return div.innerHTML
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 };
 

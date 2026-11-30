@@ -29,9 +29,20 @@ func TestDynamicHTMLRendering(t *testing.T) {
 		t.Errorf("Content-Type text/html attendu, obtenu %s", contentType)
 	}
 
-	poweredBy := rr.Header().Get("X-Powered-By")
-	if !strings.Contains(poweredBy, "Golang Dynamic Server") {
-		t.Errorf("X-Powered-By attendu 'Golang Dynamic Server', obtenu %s", poweredBy)
+	if rr.Header().Get("X-Powered-By") != "" {
+		t.Errorf("X-Powered-By ne doit pas être exposé, obtenu %q", rr.Header().Get("X-Powered-By"))
+	}
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("X-Content-Type-Options: nosniff attendu, obtenu %q", rr.Header().Get("X-Content-Type-Options"))
+	}
+	if rr.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("X-Frame-Options: DENY attendu, obtenu %q", rr.Header().Get("X-Frame-Options"))
+	}
+	if rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+		t.Errorf("Referrer-Policy attendu, obtenu %q", rr.Header().Get("Referrer-Policy"))
+	}
+	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Errorf("Content-Security-Policy attendu, obtenu %q", rr.Header().Get("Content-Security-Policy"))
 	}
 
 	body := rr.Body.String()
@@ -205,5 +216,30 @@ func TestStaticIndexHTMLCleanAndAssetVersioning(t *testing.T) {
 	srv.mux.ServeHTTP(rr, req)
 	if !strings.Contains(rr.Body.String(), wantCSS) {
 		t.Errorf("Rendu dynamique: asset versionné %q manquant", wantCSS)
+	}
+}
+
+func TestSecurityUICValidation(t *testing.T) {
+	srv := NewServer("../../web")
+
+	badPaths := []string{
+		"/api/stations/..%2Fadmin/timetable",
+		"/api/stations/abc!def/timetable",
+		"/api/stations/1234/timetable",
+	}
+
+	for _, p := range badPaths {
+		req, err := http.NewRequest("GET", p, nil)
+		if err != nil {
+			t.Fatalf("Erreur création requête %s: %v", p, err)
+		}
+		rr := httptest.NewRecorder()
+		srv.mux.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("GET %s: code HTTP 400 attendu, obtenu %d (%s)", p, rr.Code, rr.Body.String())
+		}
+		if rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("GET %s: X-Content-Type-Options: nosniff manquant", p)
+		}
 	}
 }

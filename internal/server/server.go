@@ -18,7 +18,21 @@ import (
 
 // Version est l'unique source de vérité du versioning des assets (?v=...) et de app_version.
 // Elle est injectée par le serveur dans index.html au rendu (voir addAssetVersion).
-const Version = "1.3.1"
+const Version = "1.4.0"
+
+const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+// setSecurityHeaders ajoute les en-têtes de sécurité HTTP sur les réponses API, statiques et HTML.
+func setSecurityHeaders(w http.ResponseWriter, isHTML bool) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+	if isHTML {
+		h.Set("Content-Security-Policy", cspHeader)
+	}
+}
 
 var assetRe = regexp.MustCompile(`((?:css|js)/[A-Za-z0-9_.\-]+\.(?:css|js))(")`)
 
@@ -58,20 +72,29 @@ func NewServer(staticPath string) *Server {
 }
 
 func (s *Server) setupRoutes() {
+	withHeaders := func(fn http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			setSecurityHeaders(w, false)
+			fn(w, r)
+		}
+	}
+
 	// API Endpoints
-	s.mux.HandleFunc("/api/stations", s.handlers.HandleStations)
-	s.mux.HandleFunc("/api/stations/", s.handlers.HandleStationTimetable)
-	s.mux.HandleFunc("/api/trains/live", s.handlers.HandleLiveTrains)
-	s.mux.HandleFunc("/api/trains/stream", s.handlers.HandleTrainsStream)
-	s.mux.HandleFunc("/api/trains/", s.handlers.HandleTrainDetails)
-	s.mux.HandleFunc("/api/stats", s.handlers.HandleStats)
-	s.mux.HandleFunc("/api/health", s.handlers.HandleHealth)
+	s.mux.HandleFunc("/api/stations", withHeaders(s.handlers.HandleStations))
+	s.mux.HandleFunc("/api/stations/", withHeaders(s.handlers.HandleStationTimetable))
+	s.mux.HandleFunc("/api/trains/live", withHeaders(s.handlers.HandleLiveTrains))
+	s.mux.HandleFunc("/api/trains/stream", withHeaders(s.handlers.HandleTrainsStream))
+	s.mux.HandleFunc("/api/trains/", withHeaders(s.handlers.HandleTrainDetails))
+	s.mux.HandleFunc("/api/stats", withHeaders(s.handlers.HandleStats))
+	s.mux.HandleFunc("/api/health", withHeaders(s.handlers.HandleHealth))
 
 	// Fichiers statiques (Frontend)
 	fileServer := http.FileServer(http.Dir(s.staticPath))
 
 	// Routes dynamiques HTML (SSR & Dynamic Template)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w, false)
+
 		// Si c'est une requête API non capturée, 404 JSON
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			http.NotFound(w, r)
@@ -164,8 +187,8 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 		1,
 	)
 
+	setSecurityHeaders(w, true)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("X-Powered-By", "Golang Dynamic Server (html/template)")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	_, _ = w.Write(addAssetVersion([]byte(doc)))
 }

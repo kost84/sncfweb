@@ -7,7 +7,7 @@
  * Tous les chemins sont relatifs (site servi sous /sncfweb/ sur GitHub Pages).
  */
 
-const CACHE_VERSION = 'v1.3.1';
+const CACHE_VERSION = 'v1.4.0';
 const CACHE_NAME = 'voieweb-shell-' + CACHE_VERSION;
 const TILE_CACHE_NAME = 'voieweb-tiles-' + CACHE_VERSION;
 const MAX_TILE_ENTRIES = 300;

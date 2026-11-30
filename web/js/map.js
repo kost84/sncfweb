@@ -306,17 +306,22 @@ const TrainMap = {
                     fillOpacity: 0.85
                 });
 
-                const safeJsName = String(s.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                const popupContent = `
-                    <div>
-                        <div class="popup-station-title">${this.escapeHtml(s.name)}</div>
-                        <div class="popup-station-meta">Gare SNCF &bull; UIC: ${this.escapeHtml(s.uic)}</div>
-                        <button class="popup-btn-link" type="button" onclick="window.App.selectStation('${this.escapeHtml(s.query_uic || s.uic)}', '${this.escapeHtml(safeJsName)}', ${s.lat}, ${s.lon})">
-                            Voir les départs &amp; arrivées &rarr;
-                        </button>
-                    </div>
-                `;
-                marker.bindPopup(popupContent);
+                const popupEl = document.createElement('div');
+                const titleEl = document.createElement('div');
+                titleEl.className = 'popup-station-title';
+                titleEl.textContent = s.name || '';
+                const metaEl = document.createElement('div');
+                metaEl.className = 'popup-station-meta';
+                metaEl.textContent = `Gare SNCF \u2022 UIC: ${s.uic || ''}`;
+                const btnEl = document.createElement('button');
+                btnEl.className = 'popup-btn-link';
+                btnEl.type = 'button';
+                btnEl.textContent = 'Voir les d\u00e9parts & arriv\u00e9es \u2192';
+                btnEl.addEventListener('click', () => {
+                    window.App.selectStation(s.query_uic || s.uic, s.name, s.lat, s.lon);
+                });
+                popupEl.append(titleEl, metaEl, btnEl);
+                marker.bindPopup(popupEl);
                 this.stationsLayer.addLayer(marker);
             });
         } catch (err) {
@@ -488,8 +493,10 @@ const TrainMap = {
                     });
                 } else {
                     // Moteur standard DOM HTML/SVG avec flèche directionnelle
+                    const safeNum = this.escapeHtml(t.train_number);
+                    const safeBearing = Number(t.bearing) || 0;
                     const iconHtml = `
-                        <div class="train-pin-wrapper" id="pin-${t.train_number}" style="transform: rotate(${t.bearing}deg);" title="Train ${t.train_number}">
+                        <div class="train-pin-wrapper" id="pin-${safeNum}" style="transform: rotate(${safeBearing}deg);" title="Train ${safeNum}">
                             <div class="train-pin" style="background-color: ${statusColor};">
                                 <svg viewBox="0 0 24 24" width="9" height="9" fill="#ffffff" aria-hidden="true">
                                     <polygon points="12,3 20,20 12,16 4,20"/>
@@ -704,7 +711,7 @@ const TrainMap = {
                 color: '#ffffff',
                 weight: 1.5,
                 fillOpacity: 1
-            }).bindTooltip(`Départ : ${t.origin_name}`);
+            }).bindTooltip(`Départ : ${this.escapeHtml(t.origin_name)}`);
 
             const destMarker = L.circleMarker([t.dest_lat, t.dest_lon], {
                 renderer: this.canvasRenderer,
@@ -713,7 +720,7 @@ const TrainMap = {
                 color: '#ffffff',
                 weight: 1.5,
                 fillOpacity: 1
-            }).bindTooltip(`Terminus : ${t.dest_name}`);
+            }).bindTooltip(`Terminus : ${this.escapeHtml(t.dest_name)}`);
 
             this.routeLayer.addLayer(origMarker);
             this.routeLayer.addLayer(destMarker);
@@ -733,11 +740,16 @@ const TrainMap = {
         else if (t.delay_minutes > 3) statusClass = 'highlight-orange';
 
         const percent = Math.round((t.progress || 0) * 100);
+        const safeProductClass = String(t.product || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        const safeProductLabel = this.escapeHtml(t.product_label);
+        const safeStatusText = this.escapeHtml(t.status_text);
+        const safeSpeed = Number(t.estimated_speed_kmh) || 0;
+        const safeBearing = Number(t.bearing) || 0;
 
         body.innerHTML = `
             <div class="train-card-hero">
-                <span class="train-badge-type ${t.product.toLowerCase()}">${t.product_label}</span>
-                <span class="drawer-status ${statusClass}">${t.status_text}</span>
+                <span class="train-badge-type ${safeProductClass}">${safeProductLabel}</span>
+                <span class="drawer-status ${statusClass}">${safeStatusText}</span>
             </div>
 
             <!-- Bouton interactif de suivi caméra -->
@@ -775,11 +787,11 @@ const TrainMap = {
             <div class="drawer-metrics-grid">
                 <div class="drawer-metric-card">
                     <div class="drawer-metric-label">VITESSE ESTIMÉE</div>
-                    <div id="drawerSpeedVal" class="drawer-metric-val">~${t.estimated_speed_kmh} km/h</div>
+                    <div id="drawerSpeedVal" class="drawer-metric-val">~${safeSpeed} km/h</div>
                 </div>
                 <div class="drawer-metric-card">
                     <div class="drawer-metric-label">ORIENTATION</div>
-                    <div id="drawerBearingVal" class="drawer-metric-val">${t.bearing}&deg;</div>
+                    <div id="drawerBearingVal" class="drawer-metric-val">${safeBearing}&deg;</div>
                 </div>
             </div>
 
@@ -810,8 +822,8 @@ const TrainMap = {
         const percent = Math.round((t.progress || 0) * 100);
         fill.style.width = `${percent}%`;
         val.textContent = `${percent}%`;
-        if (speed) speed.textContent = `~${t.estimated_speed_kmh} km/h`;
-        if (bearing) bearing.innerHTML = `${t.bearing}&deg;`;
+        if (speed) speed.textContent = `~${Number(t.estimated_speed_kmh) || 0} km/h`;
+        if (bearing) bearing.textContent = `${Number(t.bearing) || 0}\u00b0`;
     },
 
     closeDrawer() {
@@ -930,10 +942,12 @@ const TrainMap = {
     },
 
     escapeHtml(text) {
-        if (!text) return '';
+        if (text === null || text === undefined) return '';
         const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+        div.textContent = String(text);
+        return div.innerHTML
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 };
 

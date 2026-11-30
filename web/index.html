@@ -3,15 +3,43 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="server-rendered" content="false">
     <meta name="server-timestamp" content="">
     <meta name="theme-color" content="#0c1b33">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="description" content="VOIE WEB : carte interactive des trains en France (TGV, TER, Intercités, Transilien) sur les voies ferrées réelles et tableaux d'affichage des départs et arrivées en gare. Projet indépendant basé sur l'Open Data SNCF.">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://kost84.github.io/sncfweb/">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="fr_FR">
+    <meta property="og:site_name" content="VOIE WEB">
+    <meta property="og:title" content="VOIE WEB - Suivi des trains en direct &amp; Horaires de gares">
+    <meta property="og:description" content="VOIE WEB : carte interactive des trains en France (TGV, TER, Intercités, Transilien) sur les voies ferrées réelles et tableaux d'affichage des départs et arrivées en gare. Projet indépendant basé sur l'Open Data SNCF.">
+    <meta property="og:url" content="https://kost84.github.io/sncfweb/">
+    <meta property="og:image" content="https://kost84.github.io/sncfweb/icons/icon-512.png">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="VOIE WEB - Suivi des trains en direct &amp; Horaires de gares">
+    <meta name="twitter:description" content="VOIE WEB : carte interactive des trains en France et tableaux d'affichage des gares (Open Data SNCF).">
+    <meta name="twitter:image" content="https://kost84.github.io/sncfweb/icons/icon-512.png">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <title>VOIE WEB - Suivi des trains en direct &amp; Horaires de gares</title>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "VOIE WEB",
+      "url": "https://kost84.github.io/sncfweb/",
+      "description": "Carte interactive des trains en France et tableaux d'affichage des départs et arrivées en gare, basée sur l'Open Data SNCF.",
+      "inLanguage": "fr",
+      "applicationCategory": "TravelApplication",
+      "isAccessibleForFree": true
+    }
+    </script>
 
     <!-- Polices Inter & Fira Code auto-hébergées -->
     <link rel="stylesheet" href="css/fonts.css">
@@ -32,6 +60,9 @@
 <body>
     <a class="skip-link" href="#mainContent">Aller au contenu principal</a>
     <div id="offlineBanner" class="offline-banner" role="alert" hidden>Mode hors ligne : connexion perdue, affichage des dernières données en cache</div>
+    <noscript>
+        <div class="offline-banner">VOIE WEB : carte ferroviaire interactive des trains en France et tableaux horaires des gares (Open Data SNCF). Activez JavaScript pour utiliser l'application.</div>
+    </noscript>
     <div class="app-layout">
         <!-- Barre supérieure de navigation & KPIs -->
         <header class="app-header" role="banner">
@@ -252,7 +283,7 @@
         <!-- Footer -->
         <footer class="app-footer">
             <div class="footer-left">
-                <strong>VOIE WEB</strong> &bull; Données officielles issues de l'Open Data SNCF &amp; SIRI Lite Temps Réel
+                <strong>VOIE WEB</strong> &bull; Projet indépendant non affilié à la SNCF &bull; Données ouvertes Open Data SNCF &amp; SIRI Lite
             </div>
             <div class="footer-right">
                 Architecture : Golang Backend &bull; Leaflet &amp; OpenRailwayMap &bull; API SNCF &amp; Train Nomade

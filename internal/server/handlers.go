@@ -3,18 +3,26 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"sncfweb/internal/sncf"
 )
 
+const maxSSEClients = 200
+
+var validTrainNumRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,24}$`)
+
 type APIHandlers struct {
-	client  *sncf.APIClient
-	sm      *sncf.StationManager
-	tracker *sncf.TrainTracker
+	client     *sncf.APIClient
+	sm         *sncf.StationManager
+	tracker    *sncf.TrainTracker
+	sseClients atomic.Int32
 }
 
 func NewAPIHandlers() *APIHandlers {
@@ -50,6 +58,9 @@ func (h *APIHandlers) HandleStations(w http.ResponseWriter, r *http.Request) {
 			limit = parsed
 		}
 	}
+	if limit > 500 {
+		limit = 500
+	}
 
 	stations := h.sm.SearchStations(query, limit)
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
@@ -73,12 +84,16 @@ func (h *APIHandlers) HandleStationTimetable(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	uic := pathParts[2]
+	if !sncf.IsValidUIC(uic) {
+		jsonResponse(w, http.StatusBadRequest, map[string]string{"error": "Code UIC invalide"})
+		return
+	}
 
 	timetable, err := h.client.FetchStationTimetable(uic)
 	if err != nil {
+		log.Printf("[Agent 2 - Backend] Erreur horaires gare %s: %v", uic, err)
 		jsonResponse(w, http.StatusInternalServerError, map[string]string{
-			"error":   "Impossible de récupérer les horaires en direct",
-			"details": err.Error(),
+			"error": "Impossible de récupérer les horaires en direct",
 		})
 		return
 	}
@@ -101,6 +116,9 @@ func (h *APIHandlers) HandleLiveTrains(w http.ResponseWriter, r *http.Request) {
 			limit = parsed
 		}
 	}
+	if limit > 5000 {
+		limit = 5000
+	}
 
 	trains := h.tracker.GetLiveTrains(productFilter, limit)
 	stats := h.tracker.GetNetworkStats()
@@ -119,6 +137,13 @@ func (h *APIHandlers) HandleTrainsStream(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Streaming SSE non supporté", http.StatusInternalServerError)
 		return
 	}
+
+	if h.sseClients.Add(1) > maxSSEClients {
+		h.sseClients.Add(-1)
+		http.Error(w, "Trop de connexions temps réel actives", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.sseClients.Add(-1)
 
 	// Désactiver le WriteTimeout serveur (15s) pour cette connexion SSE persistante
 	rc := http.NewResponseController(w)
@@ -191,6 +216,10 @@ func (h *APIHandlers) HandleTrainDetails(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	trainNum := pathParts[2]
+	if !validTrainNumRe.MatchString(trainNum) {
+		jsonResponse(w, http.StatusBadRequest, map[string]string{"error": "Numéro de train invalide"})
+		return
+	}
 
 	train, found := h.tracker.GetTrainByNumber(trainNum)
 	if !found {
@@ -217,6 +246,6 @@ func (h *APIHandlers) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, http.StatusOK, map[string]string{
 		"status":  "healthy",
 		"service": "sncfweb-backend",
-		"version": "1.0.0",
+		"version": Version,
 	})
 }
