@@ -240,10 +240,27 @@ const TrainMap = {
     // Charge les gares françaises majeures (avec filtrage territorial strict et rendu Canvas GPU)
     async loadMajorStations() {
         try {
-            const resp = await fetch('/api/stations?limit=120');
-            if (!resp.ok) return;
-            const data = await resp.json();
-            if (!data.stations) return;
+            let data = null;
+            if (!window.App || !window.App.isStaticHost) {
+                try {
+                    const resp = await fetch('/api/stations?limit=120');
+                    if (resp.ok) data = await resp.json();
+                } catch (e) {
+                    // Repli
+                }
+            }
+
+            if (!data || !data.stations) {
+                const resp = await fetch('data/stations.json');
+                if (resp.ok) data = await resp.json();
+            }
+
+            if (!data || !data.stations) return;
+
+            // Mettre en cache pour la recherche locale (utile sur GitHub Pages)
+            if (window.App) {
+                window.App.allStationsCache = data.stations;
+            }
 
             data.stations.forEach(s => {
                 if (s.lat && s.lon) {

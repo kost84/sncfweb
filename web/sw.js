@@ -3,22 +3,24 @@
  * Service Worker PWA : Cache hors-ligne des assets, tuiles cartographiques et fiches horaires
  */
 
-const CACHE_NAME = 'sncfweb-cache-v1.1.6';
+const CACHE_NAME = 'sncfweb-cache-v1.1.7';
 const STATIC_ASSETS = [
-    '/',
-    '/css/variables.css',
-    '/css/header.css',
-    '/css/filters.css',
-    '/css/map.css',
-    '/css/board.css',
-    '/css/responsive.css',
-    '/js/france_mask.js',
-    '/js/boards.js',
-    '/js/map.js',
-    '/js/app.js',
-    '/manifest.json',
-    '/icons/icon-192.svg',
-    '/icons/icon-512.svg'
+    './',
+    './index.html',
+    './css/variables.css',
+    './css/header.css',
+    './css/filters.css',
+    './css/map.css',
+    './css/board.css',
+    './css/responsive.css',
+    './js/france_mask.js',
+    './js/boards.js',
+    './js/map.js',
+    './js/app.js',
+    './manifest.json',
+    './img/logo.jpg',
+    './data/stations.json',
+    './data/trains.json'
 ];
 
 // Installation : mise en cache du shell applicatif

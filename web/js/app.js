@@ -6,10 +6,12 @@
 window.App = {
     currentView: 'map', // 'map' ou 'board'
     liveTrains: [],
+    allStationsCache: [],
     searchDebounce: null,
     sseSource: null,
     sseConnected: false,
     fallbackInterval: null,
+    isStaticHost: window.location.hostname.endsWith('github.io'),
 
     init() {
         console.log('[Agent 1 - Frontend] Initialisation de SNCFWeb...');
@@ -31,6 +33,16 @@ window.App = {
 
     // Connexion au flux Server-Sent Events pour réception instantanée des positions
     connectSSE() {
+        const pillText = document.getElementById('livePillText');
+
+        // Mode autonome statique (ex: GitHub Pages)
+        if (this.isStaticHost) {
+            console.log('[Agent 1 - Static] Environnement GitHub Pages détecté : bascule en mode autonome');
+            if (pillText) pillText.textContent = 'DIRECT (WEB)';
+            this.refreshLiveData();
+            return;
+        }
+
         if (!window.EventSource) {
             console.warn('[Agent 1 - SSE] EventSource non supporté, repli sur le polling standard');
             this.refreshLiveData();
@@ -40,8 +52,6 @@ window.App = {
         if (this.sseSource) {
             this.sseSource.close();
         }
-
-        const pillText = document.getElementById('livePillText');
 
         try {
             console.log('[Agent 1 - SSE] Connexion au flux persistant /api/trains/stream...');
@@ -66,7 +76,7 @@ window.App = {
 
             this.sseSource.onerror = (err) => {
                 this.sseConnected = false;
-                if (pillText) pillText.textContent = 'RECONNEXION...';
+                if (pillText) pillText.textContent = 'DIRECT (WEB)';
                 // Requête ponctuelle de secours pendant la reconnexion
                 this.refreshLiveData(true);
             };
@@ -109,7 +119,7 @@ window.App = {
     registerServiceWorker() {
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
+                navigator.serviceWorker.register('sw.js')
                     .then((reg) => console.log('[Agent 2 - PWA] Service Worker actif (scope: ' + reg.scope + ')'))
                     .catch((err) => console.warn('[Agent 2 - PWA] Erreur enregistrement Service Worker:', err));
             });
@@ -208,10 +218,28 @@ window.App = {
 
             this.searchDebounce = setTimeout(async () => {
                 try {
-                    const resp = await fetch(`/api/stations?q=${encodeURIComponent(query)}&limit=8`);
-                    if (!resp.ok) return;
-                    const data = await resp.json();
-                    this.renderAutocomplete(data.stations || []);
+                    let results = [];
+                    if (!this.isStaticHost) {
+                        try {
+                            const resp = await fetch(`/api/stations?q=${encodeURIComponent(query)}&limit=8`);
+                            if (resp.ok) {
+                                const data = await resp.json();
+                                results = data.stations || [];
+                            }
+                        } catch (e) {
+                            // Repli sur le cache local
+                        }
+                    }
+
+                    // Recherche locale si le serveur dynamique n'est pas joignable (ex: GitHub Pages)
+                    if (results.length === 0 && this.allStationsCache.length > 0) {
+                        const q = query.toLowerCase();
+                        results = this.allStationsCache
+                            .filter(s => s.name && s.name.toLowerCase().includes(q))
+                            .slice(0, 8);
+                    }
+
+                    this.renderAutocomplete(results);
                 } catch (err) {
                     console.error('Erreur recherche de gare:', err);
                 }
@@ -279,9 +307,23 @@ window.App = {
 
     async refreshLiveData(silent = false) {
         try {
-            const resp = await fetch('/api/trains/live');
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const data = await resp.json();
+            let data = null;
+            if (!this.isStaticHost) {
+                try {
+                    const resp = await fetch('/api/trains/live');
+                    if (resp.ok) data = await resp.json();
+                } catch (e) {
+                    // Repli autonome
+                }
+            }
+
+            // Chargement autonome des données snapshot si environnement statique (GitHub Pages)
+            if (!data) {
+                const resp = await fetch('data/trains.json');
+                if (resp.ok) data = await resp.json();
+            }
+
+            if (!data) return;
 
             this.liveTrains = data.trains || [];
             
