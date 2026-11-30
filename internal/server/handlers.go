@@ -93,7 +93,7 @@ func (h *APIHandlers) HandleLiveTrains(w http.ResponseWriter, r *http.Request) {
 
 	productFilter := r.URL.Query().Get("product")
 	limitStr := r.URL.Query().Get("limit")
-	limit := 300 // Par défaut jusqu'à 300 trains pour la carte
+	limit := 0 // Par défaut 0 = retourner tous les trains en circulation (évite toute disparition par troncature)
 	if limitStr != "" {
 		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 {
 			limit = parsed

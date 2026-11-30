@@ -3,7 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SNCFWeb - Suivi des trains en direct & Horaires de gares</title>
+    <meta name="server-rendered" content="true">
+    <meta name="server-timestamp" content="{{ .ServerTime }}">
+    <title>{{ if .Title }}{{ .Title }}{{ else }}SNCFWeb - Suivi des trains en direct & Horaires de gares{{ end }}</title>
     
     <!-- Polices Google Font Inter & Fira Code -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -36,23 +38,23 @@
                 </div>
             </div>
 
-            <!-- KPIs Réseau en direct -->
+            <!-- KPIs Réseau en direct (Rendu dynamique serveur & rafraîchissement temps réel) -->
             <div class="kpi-bar" id="kpiBar">
                 <div class="kpi-item">
                     <span class="kpi-label">Trains actifs</span>
-                    <span class="kpi-value" id="kpiTotal">--</span>
+                    <span class="kpi-value" id="kpiTotal">{{ if gt .Stats.TotalTrains 0 }}{{ .Stats.TotalTrains }}{{ else }}--{{ end }}</span>
                 </div>
                 <div class="kpi-item">
                     <span class="kpi-label">Ponctualité</span>
-                    <span class="kpi-value highlight-green" id="kpiPunctuality">--%</span>
+                    <span class="kpi-value highlight-green" id="kpiPunctuality">{{ if gt .Stats.TotalTrains 0 }}{{ printf "%.1f" .Stats.PunctualityRate }}%{{ else }}--%{{ end }}</span>
                 </div>
                 <div class="kpi-item">
                     <span class="kpi-label">Trains retardés</span>
-                    <span class="kpi-value highlight-orange" id="kpiDelayed">--</span>
+                    <span class="kpi-value highlight-orange" id="kpiDelayed">{{ if gt .Stats.TotalTrains 0 }}{{ .Stats.DelayedTrains }}{{ else }}--{{ end }}</span>
                 </div>
                 <div class="kpi-item">
                     <span class="kpi-label">Retard max</span>
-                    <span class="kpi-value highlight-red" id="kpiMaxDelay">-- min</span>
+                    <span class="kpi-value highlight-red" id="kpiMaxDelay">{{ if gt .Stats.TotalTrains 0 }}{{ .Stats.MaxDelayMinutes }} min{{ else }}0 min{{ end }}</span>
                 </div>
             </div>
 
@@ -226,6 +228,11 @@
             </div>
         </footer>
     </div>
+
+    <!-- Données dynamiques injectées par le serveur Go -->
+    <script id="server-initial-data" type="application/json">
+        {{ .InitialDataJSON }}
+    </script>
 
     <!-- Scripts de l'application -->
     <script src="js/france_mask.js"></script>

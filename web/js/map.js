@@ -20,6 +20,7 @@ const TrainMap = {
     // Marqueurs DOM actuellement affichés dans la zone visible (Viewport Culling)
     visibleMarkers: new Map(), // train_number -> L.marker
     selectedTrain: null,
+    followingTrain: false,
     
     // Animation de déplacement en direct (Dead Reckoning à 60 FPS)
     lastAnimTime: null,
@@ -66,7 +67,8 @@ const TrainMap = {
         // A. Fond sombre haute définition sans filigrane (Esri Dark Gray Canvas)
         this.darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             attribution: 'Fond &copy; <a href="https://www.esri.com/">Esri</a> &copy; OpenStreetMap contributors',
-            maxZoom: 16
+            maxNativeZoom: 16,
+            maxZoom: 18
         });
 
         // B. Vue Satellite haute définition (Google Satellite / Imagerie)
@@ -172,6 +174,13 @@ const TrainMap = {
             btnClose.addEventListener('click', () => this.closeDrawer());
         }
 
+        // Si l'utilisateur déplace la carte manuellement, désactiver le suivi automatique
+        this.map.on('dragstart', () => {
+            if (this.followingTrain) {
+                this.setFollowState(false);
+            }
+        });
+
         // Optimisation majeure : Viewport Culling sur déplacement/zoom de la carte
         this.map.on('moveend zoomend', () => {
             if (this.cullDebounce) clearTimeout(this.cullDebounce);
@@ -243,6 +252,15 @@ const TrainMap = {
                 _driftSec: 0
             }));
 
+        // Si un train est actuellement sélectionné, resynchroniser ses données fraîches
+        if (this.selectedTrain) {
+            const updated = this.allTrains.find(t => t.train_number === this.selectedTrain.train_number);
+            if (updated) {
+                this.selectedTrain = updated;
+                this.updateDrawerDynamicData(updated);
+            }
+        }
+
         // Mettre à jour l'affichage sur la zone visible actuelle
         this.cullAndRenderVisibleTrains();
     },
@@ -251,19 +269,26 @@ const TrainMap = {
     cullAndRenderVisibleTrains() {
         if (!this.map || !this.allTrains) return;
 
-        // Zone visible avec une marge de 15% pour éviter les pop-ins lors du défilement
-        const visibleBounds = this.map.getBounds().pad(0.15);
+        // Zone visible avec marge adaptative selon le zoom pour éviter toute disparition prématurée
+        const currentZoom = this.map.getZoom();
+        const padFactor = currentZoom >= 14 ? 1.6 : (currentZoom >= 10 ? 0.8 : 0.25);
+        const visibleBounds = this.map.getBounds().pad(padFactor);
         const toKeep = new Set();
 
         this.allTrains.forEach(t => {
-            // Filtre par catégorie de train
-            if (this.activeFilter !== 'ALL' && !t.product.includes(this.activeFilter)) {
-                return;
-            }
+            const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
 
-            // Test de visibilité
-            const isVisible = visibleBounds.contains([t.current_lat, t.current_lon]);
-            if (!isVisible) return;
+            // Le train sélectionné est TOUJOURS conservé et rendu, même en bordure d'écran
+            if (!isSelected) {
+                // Filtre par catégorie de train
+                if (this.activeFilter !== 'ALL' && !t.product.includes(this.activeFilter)) {
+                    return;
+                }
+
+                // Test de visibilité
+                const isVisible = visibleBounds.contains([t.current_lat, t.current_lon]);
+                if (!isVisible) return;
+            }
 
             toKeep.add(t.train_number);
 
@@ -307,8 +332,11 @@ const TrainMap = {
             }
         });
 
-        // Supprimer du DOM les marqueurs sortis du champ de vision
+        // Supprimer du DOM les marqueurs sortis du champ de vision (sauf le train sélectionné)
         for (const [num, marker] of this.visibleMarkers.entries()) {
+            if (this.selectedTrain && num === this.selectedTrain.train_number) {
+                continue;
+            }
             if (!toKeep.has(num)) {
                 this.trainsLayer.removeLayer(marker);
                 this.visibleMarkers.delete(num);
@@ -360,6 +388,13 @@ const TrainMap = {
                     t.current_lon = nextLon;
                     t._driftSec = currentDrift + stepSec;
 
+                    // Si ce train est actuellement suivi, recentrer la caméra au fur et à mesure de son avancée
+                    if (this.followingTrain && this.selectedTrain && this.selectedTrain.train_number === t.train_number) {
+                        this.selectedTrain.current_lat = nextLat;
+                        this.selectedTrain.current_lon = nextLon;
+                        this.map.panTo([nextLat, nextLon], { animate: false });
+                    }
+
                     // Mettre à jour le marqueur visuel s'il est affiché à l'écran
                     const marker = this.visibleMarkers.get(t.train_number);
                     if (marker) {
@@ -376,10 +411,26 @@ const TrainMap = {
 
     selectTrain(t) {
         this.selectedTrain = t;
+        this.setFollowState(true);
         this.renderDrawer(t);
         this.drawTrainPath(t);
 
-        this.map.panTo([t.current_lat, t.current_lon], { animate: true, duration: 0.6 });
+        // Assurer que le marqueur du train sélectionné est rendu
+        this.cullAndRenderVisibleTrains();
+
+        const targetZoom = Math.max(this.map.getZoom(), 12);
+        this.map.flyTo([t.current_lat, t.current_lon], targetZoom, { animate: true, duration: 0.7 });
+    },
+
+    setFollowState(active) {
+        this.followingTrain = !!active;
+        const btn = document.getElementById('btnToggleFollow');
+        if (btn) {
+            btn.classList.toggle('active', this.followingTrain);
+            btn.innerHTML = this.followingTrain
+                ? `<span class="follow-dot active"></span><span>Suivi Caméra Actif</span>`
+                : `<span class="follow-dot"></span><span>Suivre ce train</span>`;
+        }
     },
 
     drawTrainPath(t) {
@@ -432,13 +483,19 @@ const TrainMap = {
         if (t.is_cancelled) statusClass = 'highlight-red';
         else if (t.delay_minutes > 3) statusClass = 'highlight-orange';
 
-        const percent = Math.round(t.progress * 100);
+        const percent = Math.round((t.progress || 0) * 100);
 
         body.innerHTML = `
             <div class="train-card-hero">
                 <span class="train-badge-type ${t.product.toLowerCase()}">${t.product_label}</span>
                 <span class="${statusClass}" style="font-weight:700; font-size:14px;">${t.status_text}</span>
             </div>
+
+            <!-- Bouton interactif de suivi caméra -->
+            <button id="btnToggleFollow" class="btn-toggle-follow ${this.followingTrain ? 'active' : ''}">
+                <span class="follow-dot ${this.followingTrain ? 'active' : ''}"></span>
+                <span>${this.followingTrain ? 'Suivi Caméra Actif' : 'Suivre ce train'}</span>
+            </button>
 
             <div class="train-route-display">
                 <div class="route-stop">
@@ -450,11 +507,11 @@ const TrainMap = {
                 </div>
 
                 <div class="progress-track">
-                    <div class="progress-fill" style="width: ${percent}%;"></div>
+                    <div class="progress-fill" id="drawerProgressFill" style="width: ${percent}%;"></div>
                 </div>
                 <div class="progress-label">
                     <span>Progression sur les rails</span>
-                    <span>${percent}%</span>
+                    <span id="drawerProgressVal">${percent}%</span>
                 </div>
 
                 <div class="route-stop" style="margin-top:12px;">
@@ -469,11 +526,11 @@ const TrainMap = {
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:14px;">
                 <div style="background:#1c2742; padding:10px; border-radius:6px;">
                     <div style="font-size:11px; color:#94a3b8;">VITESSE ESTIMÉE</div>
-                    <div style="font-size:16px; font-weight:700; font-family:monospace; color:#38bdf8;">~${t.estimated_speed_kmh} km/h</div>
+                    <div id="drawerSpeedVal" style="font-size:16px; font-weight:700; font-family:monospace; color:#38bdf8;">~${t.estimated_speed_kmh} km/h</div>
                 </div>
                 <div style="background:#1c2742; padding:10px; border-radius:6px;">
                     <div style="font-size:11px; color:#94a3b8;">ORIENTATION</div>
-                    <div style="font-size:16px; font-weight:700; font-family:monospace;">${t.bearing}&deg;</div>
+                    <div id="drawerBearingVal" style="font-size:16px; font-weight:700; font-family:monospace;">${t.bearing}&deg;</div>
                 </div>
             </div>
 
@@ -482,12 +539,36 @@ const TrainMap = {
             </div>
         `;
 
+        const btnFollow = document.getElementById('btnToggleFollow');
+        if (btnFollow) {
+            btnFollow.addEventListener('click', () => {
+                this.setFollowState(!this.followingTrain);
+                if (this.followingTrain && this.selectedTrain) {
+                    this.map.panTo([this.selectedTrain.current_lat, this.selectedTrain.current_lon], { animate: true });
+                }
+            });
+        }
+
         drawer.style.display = 'flex';
+    },
+
+    updateDrawerDynamicData(t) {
+        const fill = document.getElementById('drawerProgressFill');
+        const val = document.getElementById('drawerProgressVal');
+        const speed = document.getElementById('drawerSpeedVal');
+        const bearing = document.getElementById('drawerBearingVal');
+        if (!fill || !val) return;
+        const percent = Math.round((t.progress || 0) * 100);
+        fill.style.width = `${percent}%`;
+        val.textContent = `${percent}%`;
+        if (speed) speed.textContent = `~${t.estimated_speed_kmh} km/h`;
+        if (bearing) bearing.innerHTML = `${t.bearing}&deg;`;
     },
 
     closeDrawer() {
         const drawer = document.getElementById('trainDetailsDrawer');
         if (drawer) drawer.style.display = 'none';
+        this.setFollowState(false);
         this.selectedTrain = null;
         this.routeLayer.clearLayers();
     },

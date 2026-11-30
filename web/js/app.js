@@ -10,6 +10,7 @@ window.App = {
 
     init() {
         console.log('[Agent 1 - Frontend] Initialisation de SNCFWeb...');
+        this.hydrateFromServer();
         TrainMap.init();
         Boards.init();
         this.bindNavigation();
@@ -24,6 +25,20 @@ window.App = {
         setInterval(() => {
             this.refreshLiveData(true);
         }, 25000);
+    },
+
+    // Hydratation immédiate depuis le rendu serveur dynamique
+    hydrateFromServer() {
+        const el = document.getElementById('server-initial-data');
+        if (!el || !el.textContent.trim()) return;
+        try {
+            const data = JSON.parse(el.textContent.trim());
+            if (data && data.stats) {
+                this.updateKPIs(data.stats);
+            }
+        } catch (e) {
+            // Ignorer si pas de payload ou si static
+        }
     },
 
     bindNavigation() {

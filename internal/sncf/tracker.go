@@ -3,6 +3,7 @@ package sncf
 import (
 	"log"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -185,6 +186,11 @@ func (tt *TrainTracker) RefreshData() {
 
 		liveList = append(liveList, trainPos)
 	}
+
+	// Tri déterministe par numéro de train pour garantir une stabilité absolue entre rafraîchissements
+	sort.Slice(liveList, func(i, j int) bool {
+		return liveList[i].TrainNumber < liveList[j].TrainNumber
+	})
 
 	total := len(liveList)
 	punctuality := 100.0

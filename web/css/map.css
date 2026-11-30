@@ -346,3 +346,49 @@
 .popup-btn-link:hover {
     background: #0284c7;
 }
+
+/* Bouton interactif de suivi caméra dans le panneau latéral */
+.btn-toggle-follow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 10px;
+    margin-bottom: 6px;
+    padding: 8px 14px;
+    background: rgba(30, 41, 59, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-toggle-follow:hover {
+    background: rgba(51, 65, 85, 0.9);
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.25);
+}
+
+.btn-toggle-follow.active {
+    background: rgba(14, 165, 233, 0.18);
+    border-color: #0ea5e9;
+    color: #38bdf8;
+}
+
+.follow-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #64748b;
+    display: inline-block;
+    transition: background-color 0.2s ease;
+}
+
+.follow-dot.active {
+    background: #0ea5e9;
+    box-shadow: 0 0 6px #0ea5e9;
+}

@@ -1,13 +1,30 @@
 package server
 
 import (
+	"encoding/json"
+	"fmt"
+	"html/template"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"sncfweb/internal/sncf"
 )
+
+// DynamicPageData encapsule les variables injectées dynamiquement dans index.html
+type DynamicPageData struct {
+	Title           string
+	StationName     string
+	StationUIC      string
+	Stats           sncf.NetworkStats
+	ServerTime      string
+	ServerDate      string
+	AppVersion      string
+	InitialDataJSON template.JS
+}
 
 // Server encapsule le serveur HTTP
 type Server struct {
@@ -38,6 +55,8 @@ func (s *Server) setupRoutes() {
 
 	// Fichiers statiques (Frontend)
 	fileServer := http.FileServer(http.Dir(s.staticPath))
+
+	// Routes dynamiques HTML (SSR & Dynamic Template)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Si c'est une requête API non capturée, 404 JSON
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -45,18 +64,90 @@ func (s *Server) setupRoutes() {
 			return
 		}
 
-		// Vérifier si le fichier demandé existe
 		cleanPath := filepath.Clean(r.URL.Path)
-		targetPath := filepath.Join(s.staticPath, cleanPath)
-		info, err := os.Stat(targetPath)
-		if err != nil || info.IsDir() {
-			// Si c'est un répertoire ou inexistant, servir index.html (SPA fallback)
-			http.ServeFile(w, r, filepath.Join(s.staticPath, "index.html"))
+
+		// Si l'utilisateur demande explicitement la racine ou un document HTML / route dynamique
+		isHTMLRequest := cleanPath == "/" || cleanPath == "." || cleanPath == "index.html" || cleanPath == `\` ||
+			strings.HasPrefix(cleanPath, "gare") || strings.HasPrefix(cleanPath, "train")
+
+		if isHTMLRequest {
+			s.renderDynamicHTML(w, r)
 			return
 		}
 
-		fileServer.ServeHTTP(w, r)
+		// Vérifier si un asset statique physique existe (ex: /css/map.css, /js/app.js)
+		targetPath := filepath.Join(s.staticPath, cleanPath)
+		info, err := os.Stat(targetPath)
+		if err == nil && !info.IsDir() {
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+
+		// Pour toute autre route non-fichier (SPA Fallback), rendre le HTML dynamique
+		s.renderDynamicHTML(w, r)
 	})
+}
+
+// renderDynamicHTML pré-calcule et injecte les données temps réel dans index.html
+func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
+	tmplPath := filepath.Join(s.staticPath, "index.html")
+
+	tmpl, err := template.ParseFiles(tmplPath)
+	if err != nil {
+		log.Printf("[Agent 2 - Server] Erreur parsing template dynamique %s: %v", tmplPath, err)
+		http.Error(w, "Erreur interne du serveur lors du rendu dynamique", http.StatusInternalServerError)
+		return
+	}
+
+	stats := s.handlers.tracker.GetNetworkStats()
+	now := time.Now()
+	serverTime := now.Format("15:04:05")
+	serverDate := now.Format("02/01/2006")
+
+	title := "SNCFWeb - Suivi des trains en direct & Horaires de gares"
+	stationName := ""
+	stationUIC := ""
+
+	// Support des routes dynamiques comme /gare/{uic}
+	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(pathParts) >= 2 && pathParts[0] == "gare" {
+		uic := pathParts[1]
+		if st, found := s.handlers.sm.GetStationByUIC(uic); found {
+			stationName = st.Name
+			stationUIC = st.UIC
+			title = fmt.Sprintf("%s - Horaires de gare en direct | SNCFWeb", st.Name)
+		}
+	}
+
+	payload := map[string]interface{}{
+		"stats":        stats,
+		"server_time":  serverTime,
+		"server_date":  serverDate,
+		"station_name": stationName,
+		"station_uic":  stationUIC,
+		"app_version":  "2.5.0-dynamic",
+	}
+
+	rawJSON, _ := json.Marshal(payload)
+
+	pageData := DynamicPageData{
+		Title:           title,
+		StationName:     stationName,
+		StationUIC:      stationUIC,
+		Stats:           stats,
+		ServerTime:      serverTime,
+		ServerDate:      serverDate,
+		AppVersion:      "2.5.0-dynamic",
+		InitialDataJSON: template.JS(rawJSON),
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Powered-By", "Golang Dynamic Server (html/template)")
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+
+	if err := tmpl.Execute(w, pageData); err != nil {
+		log.Printf("[Agent 2 - Server] Erreur exécution template: %v", err)
+	}
 }
 
 // Start lance le serveur sur le port spécifié
@@ -69,7 +160,7 @@ func (s *Server) Start(port string) error {
 		IdleTimeout:  60 * time.Second,
 	}
 
-	log.Printf("[Agent 2 - Backend Golang] Serveur prêt et à l'écoute sur http://localhost:%s", port)
+	log.Printf("[Agent 2 - Backend Golang] Serveur prêt et à l'écoute sur http://localhost:%s (Mode HTML Dynamique activé)", port)
 	return server.ListenAndServe()
 }
 
