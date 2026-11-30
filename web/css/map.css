@@ -471,7 +471,19 @@
 .train-search-msg:empty { display: none; }
 
 /* Legende repliable */
-.legend-toggle { cursor: pointer; user-select: none; }
+.legend-toggle, .legend-main-toggle { cursor: pointer; user-select: none; }
 .legend-toggle::after { content: ' \25BE'; }
 .map-legend.rails-collapsed .legend-toggle::after { content: ' \25B8'; }
 .map-legend.rails-collapsed .legend-toggle ~ .legend-item { display: none; }
+
+.map-legend.legend-mobile-collapsed .legend-main-toggle {
+    margin-bottom: 0;
+}
+.map-legend.legend-mobile-collapsed .legend-main-toggle::after {
+    content: ' \25B8';
+}
+.map-legend.legend-mobile-collapsed .legend-item,
+.map-legend.legend-mobile-collapsed .legend-divider,
+.map-legend.legend-mobile-collapsed .legend-header:not(:first-child) {
+    display: none;
+}

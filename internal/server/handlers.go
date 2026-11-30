@@ -120,6 +120,10 @@ func (h *APIHandlers) HandleTrainsStream(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Désactiver le WriteTimeout serveur (15s) pour cette connexion SSE persistante
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -137,7 +141,9 @@ func (h *APIHandlers) HandleTrainsStream(w http.ResponseWriter, r *http.Request)
 		Trains: initialTrains,
 	}
 	initialBytes, _ := json.Marshal(initialPayload)
-	fmt.Fprintf(w, "event: trains\ndata: %s\n\n", initialBytes)
+	if _, err := fmt.Fprintf(w, "event: trains\ndata: %s\n\n", initialBytes); err != nil {
+		return
+	}
 	flusher.Flush()
 
 	// Keep-alive ticker pour maintenir la connexion active
@@ -151,7 +157,9 @@ func (h *APIHandlers) HandleTrainsStream(w http.ResponseWriter, r *http.Request)
 		case <-notify:
 			return
 		case <-keepAliveTicker.C:
-			fmt.Fprintf(w, ": keepalive\n\n")
+			if _, err := fmt.Fprintf(w, ": keepalive\n\n"); err != nil {
+				return
+			}
 			flusher.Flush()
 		case update, ok := <-ch:
 			if !ok {
@@ -161,7 +169,9 @@ func (h *APIHandlers) HandleTrainsStream(w http.ResponseWriter, r *http.Request)
 			if err != nil {
 				continue
 			}
-			fmt.Fprintf(w, "event: trains\ndata: %s\n\n", dataBytes)
+			if _, err := fmt.Fprintf(w, "event: trains\ndata: %s\n\n", dataBytes); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

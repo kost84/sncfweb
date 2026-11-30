@@ -539,11 +539,11 @@ window.App = {
                         }
                     }
 
-                    // Recherche locale si le serveur dynamique n'est pas joignable (GitHub Pages / hors ligne)
+                    // Recherche locale normalisée (sans accents ni tirets) pour GitHub Pages / hors ligne
                     if (results.length === 0 && this.allStationsCache.length > 0) {
-                        const q = query.toLowerCase();
+                        const q = this.normalizeSearchStr(query);
                         results = this.allStationsCache
-                            .filter(s => s.name && s.name.toLowerCase().includes(q))
+                            .filter(s => s.name && this.normalizeSearchStr(s.name).includes(q))
                             .slice(0, 8);
                     }
 
@@ -691,6 +691,16 @@ window.App = {
         if (elPunctuality) elPunctuality.textContent = `${stats.punctuality_rate || 0}%`;
         if (elDelayed) elDelayed.textContent = stats.delayed_trains || '0';
         if (elMaxDelay) elMaxDelay.textContent = `${stats.max_delay_minutes || 0} min`;
+    },
+
+    normalizeSearchStr(str) {
+        return String(str || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[-'’]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
     },
 
     escapeHtml(text) {

@@ -44,6 +44,14 @@ test.describe('VOIE WEB E2E', () => {
     const drawer = page.locator('#trainDetailsDrawer');
     await expect(drawer).toBeVisible();
     await expect(page.locator('#drawerTrainTitle')).toContainText(sampleNum);
+    await expect(page.locator('.leaflet-overlay-pane canvas')).toHaveCount(1);
+
+    const followBtn = page.locator('#btnToggleFollow');
+    await expect(followBtn).toContainText('Suivi Caméra Actif');
+    await followBtn.click();
+    await expect(followBtn).toContainText('Suivre ce train');
+    await followBtn.click();
+    await expect(followBtn).toContainText('Suivi Caméra Actif');
 
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
@@ -117,11 +125,20 @@ test.describe('VOIE WEB E2E', () => {
       const switcher = document.querySelector('.map-layer-switcher').getBoundingClientRect();
       const search = document.getElementById('trainSearchBox').getBoundingClientRect();
       const overlap = !(switcher.bottom <= search.top || search.bottom <= switcher.top || switcher.right <= search.left || search.right <= switcher.left);
-      return { sw, cw, overlap };
+      const leg = document.querySelector('.map-legend').getBoundingClientRect();
+      const attr = document.querySelector('.leaflet-control-attribution').getBoundingClientRect();
+      const legOverlap = !(leg.bottom <= attr.top || attr.bottom <= leg.top || leg.right <= attr.left || attr.right <= leg.left);
+      document.getElementById('btnViewBoard').click();
+      const tbl = document.querySelector('.sncf-board-table').getBoundingClientRect();
+      const ref = document.querySelector('.board-refresh-info').getBoundingClientRect();
+      return { sw, cw, overlap, legOverlap, tblRight: tbl.right, refRight: ref.right };
     });
 
     expect(metrics.sw).toBeLessThanOrEqual(metrics.cw);
     expect(metrics.overlap).toBe(false);
+    expect(metrics.legOverlap).toBe(false);
+    expect(metrics.tblRight).toBeLessThanOrEqual(375);
+    expect(metrics.refRight).toBeLessThanOrEqual(375);
   });
 
   test('HTML statique brut sans {{ et affichage mode démo', async () => {

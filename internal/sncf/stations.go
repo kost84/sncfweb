@@ -15,9 +15,11 @@ import (
 
 // StationManager gère l'annuaire de toutes les gares de France
 type StationManager struct {
-	mu       sync.RWMutex
-	stations map[string]Station // clé: UIC
-	byName   []Station
+	mu              sync.RWMutex
+	stations        map[string]Station // clé: UIC
+	byName          []Station
+	initialLoadDone chan struct{}
+	initialLoadOnce sync.Once
 }
 
 var (
@@ -29,8 +31,9 @@ var (
 func GetStationManager() *StationManager {
 	onceStationManager.Do(func() {
 		stationManagerInstance = &StationManager{
-			stations: make(map[string]Station),
-			byName:   make([]Station, 0),
+			stations:        make(map[string]Station),
+			byName:          make([]Station, 0),
+			initialLoadDone: make(chan struct{}),
 		}
 		// Charger les gares clés par défaut immédiatement
 		stationManagerInstance.loadDefaultStations()
@@ -38,6 +41,19 @@ func GetStationManager() *StationManager {
 		go stationManagerInstance.fetchSNCFStationsAsync()
 	})
 	return stationManagerInstance
+}
+
+// WaitInitialLoad attend que le premier chargement complet OpenData SNCF soit terminé (ou timeout).
+func (sm *StationManager) WaitInitialLoad(timeout time.Duration) bool {
+	if sm.initialLoadDone == nil {
+		return true
+	}
+	select {
+	case <-sm.initialLoadDone:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // GetStationByUIC trouve une gare par son code UIC (avec ou sans zéros initiaux)
@@ -379,6 +395,7 @@ func (sm *StationManager) rebuildList() {
 func (sm *StationManager) fetchSNCFStationsAsync() {
 	for {
 		loaded := sm.refreshSNCFStationsOnce()
+		sm.initialLoadOnce.Do(func() { close(sm.initialLoadDone) })
 		wait := 24 * time.Hour
 		if loaded < 500 {
 			wait = 5 * time.Minute

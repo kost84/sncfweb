@@ -24,9 +24,9 @@
 .offline-banner[hidden] { display: none !important; }
 
 .skip-link {
-    position: absolute;
+    position: fixed;
     left: 8px;
-    top: -48px;
+    top: 8px;
     z-index: 10000;
     background: #38bdf8;
     color: #070c18;
@@ -34,6 +34,10 @@
     border-radius: 6px;
     font-weight: 700;
     text-decoration: none;
-    transition: top 0.15s ease;
+    transform: translateY(-200%);
+    transition: transform 0.15s ease;
 }
-.skip-link:focus { top: 8px; }
+.skip-link:focus, .skip-link:focus-visible {
+    transform: translateY(0);
+    outline: 2px solid #ffffff;
+}

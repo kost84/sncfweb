@@ -26,8 +26,8 @@
     .app-header {
         flex-direction: column;
         align-items: stretch;
-        gap: 10px;
-        padding: 10px;
+        gap: 6px;
+        padding: 6px 10px;
     }
 
     .brand {
@@ -35,12 +35,27 @@
     }
 
     .kpi-bar {
-        gap: 10px;
-        padding: 5px 8px;
-        justify-content: flex-start;
+        gap: 6px;
+        padding: 4px 6px;
+        justify-content: space-between;
         overflow-x: auto;
         max-width: 100%;
         min-width: 0;
+        scrollbar-width: none;
+    }
+
+    .kpi-bar::-webkit-scrollbar,
+    .train-filters::-webkit-scrollbar,
+    .quick-stations::-webkit-scrollbar {
+        display: none;
+    }
+
+    .kpi-label {
+        font-size: 9px;
+    }
+
+    .kpi-value {
+        font-size: 12px;
     }
 
     .nav-controls {
@@ -59,7 +74,8 @@
     .action-bar {
         flex-direction: column;
         align-items: stretch;
-        padding: 8px 12px;
+        padding: 6px 10px;
+        gap: 6px;
     }
 
     .search-box-wrapper {
@@ -72,12 +88,36 @@
         overflow-x: auto;
         max-width: 100%;
         min-width: 0;
-        padding-bottom: 4px;
+        padding-bottom: 2px;
+        scrollbar-width: none;
+    }
+
+    .filter-title {
+        white-space: nowrap;
+        flex-shrink: 0;
+        font-size: 11px;
     }
 
     .filter-chip {
         white-space: nowrap;
         flex-shrink: 0;
+    }
+
+    .quick-stations {
+        display: flex;
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        max-width: 100%;
+        min-width: 0;
+        gap: 5px;
+        scrollbar-width: none;
+    }
+
+    .station-chip {
+        white-space: nowrap;
+        flex-shrink: 0;
+        padding: 4px 8px;
+        font-size: 11px;
     }
 
     .favorite-stations {
@@ -92,31 +132,97 @@
         max-height: 80%;
     }
 
+    #boardView {
+        padding: 10px 12px;
+    }
+
     .station-hero {
         flex-direction: column;
         align-items: flex-start;
-        gap: 12px;
+        margin-bottom: 10px;
+        padding-bottom: 8px;
+        gap: 6px;
+    }
+
+    .station-title {
+        font-size: 17px;
     }
 
     .board-clock-wrapper {
         text-align: left;
     }
 
-    .sncf-board-table th, .sncf-board-table td {
-        padding: 10px 8px;
+    .board-clock {
+        font-size: 20px;
+    }
+
+    .board-tabs-wrapper {
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+
+    .board-tab {
+        padding: 6px 12px;
         font-size: 12px;
     }
 
-    .col-dest {
+    .board-refresh-info {
+        width: 100%;
+        font-size: 11px;
+    }
+
+    .board-table-container {
+        overflow-x: auto;
+    }
+
+    .sncf-board-table {
+        table-layout: auto;
+        width: 100%;
+    }
+
+    .col-time, .col-train, .col-track, .col-status {
+        width: auto;
+    }
+
+    .sncf-board-table th, .sncf-board-table td {
+        padding: 8px 6px;
+        font-size: 12px;
+    }
+
+    .time-box {
+        flex-direction: column;
+        gap: 1px;
+    }
+
+    .time-scheduled {
         font-size: 13px;
+    }
+
+    .time-estimated {
+        font-size: 11px;
+    }
+
+    .col-dest {
+        font-size: 12px;
+        white-space: normal;
+        word-break: break-word;
     }
 
     .col-type {
         display: none;
     }
 
-    .board-table-container {
-        overflow-x: auto;
+    .track-box {
+        min-width: 26px;
+        height: 24px;
+        padding: 0 5px;
+        font-size: 11px;
+    }
+
+    .status-badge {
+        font-size: 11px;
+        gap: 5px;
     }
 
     .map-top-left-controls {
@@ -137,11 +243,17 @@
     }
 
     .map-legend {
-        bottom: 10px;
+        bottom: 48px;
         left: 8px;
-        padding: 8px 10px;
+        padding: 6px 10px;
         font-size: 11px;
-        max-width: calc(100% - 62px);
+        max-width: calc(100% - 56px);
+        max-height: 45vh;
+        overflow-y: auto;
+    }
+
+    .legend-main-toggle::after {
+        content: ' \25BE';
     }
 
     .app-footer {
@@ -151,6 +263,12 @@
     }
 
     .app-footer .footer-right {
+        display: none;
+    }
+}
+
+@media (max-width: 520px) {
+    .col-type, .col-train {
         display: none;
     }
 }

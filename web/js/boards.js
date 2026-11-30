@@ -83,6 +83,7 @@ const Boards = {
 
         try {
             let data = null;
+            let fromSnapshot = false;
             if (!window.App || !window.App.isStaticHost) {
                 try {
                     const resp = await fetch(`/api/stations/${uic}/timetable`);
@@ -92,8 +93,9 @@ const Boards = {
                 }
             }
 
-            // Mode statique (GitHub Pages) : horaires réels du snapshot, jamais inventés
+            // Mode statique (GitHub Pages ou repli local) : horaires réels du snapshot, jamais inventés
             if (!data) {
+                fromSnapshot = true;
                 data = await this.loadSnapshotTimetable(uic);
                 if (!data) {
                     this.timetableData = null;
@@ -119,7 +121,9 @@ const Boards = {
 
             document.getElementById('countDepartures').textContent = data.departures ? data.departures.length : 0;
             document.getElementById('countArrivals').textContent = data.arrivals ? data.arrivals.length : 0;
-            const snapT = window.App && window.App.isStaticHost ? window.App.snapshotTime : null;
+            const snapT = fromSnapshot
+                ? ((this.snapshotTimetables && this.snapshotTimetables.generated_at) || (window.App && window.App.snapshotTime))
+                : null;
             document.getElementById('boardSyncTime').textContent = snapT
                 ? `Données du ${window.App.formatSnapshotTime(snapT)}`
                 : `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}`;

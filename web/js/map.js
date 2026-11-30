@@ -235,8 +235,12 @@ const TrainMap = {
             btnClose.addEventListener('click', () => this.closeDrawer());
         }
 
-        // Détection du début de déplacement pour optimiser les cycles GPU
-        this.map.on('movestart dragstart', () => {
+        // Détection du déplacement : seul le glisser manuel (dragstart) coupe le suivi caméra automatique
+        this.map.on('movestart', () => {
+            this.isMoving = true;
+        });
+
+        this.map.on('dragstart', () => {
             this.isMoving = true;
             if (this.followingTrain) {
                 this.setFollowState(false);
@@ -426,7 +430,10 @@ const TrainMap = {
         const padFactor = currentZoom >= 14 ? 1.0 : (currentZoom >= 10 ? 0.5 : 0.2);
         const visibleBounds = this.map.getBounds().pad(padFactor);
         const toKeep = new Set();
+        const MAX_DOM_MARKERS = 250;
 
+        // Collecter d'abord les trains éligibles dans le viewport
+        let candidates = [];
         this.allTrains.forEach(t => {
             const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
 
@@ -435,18 +442,31 @@ const TrainMap = {
                 this.updateTrainCoords(t);
             }
 
-            // Le train sélectionné est TOUJOURS conservé et rendu, même en bordure d'écran
             if (!isSelected) {
-                // Filtre par catégorie de train
                 if (this.activeFilter !== 'ALL' && !t.product.includes(this.activeFilter)) {
                     return;
                 }
-
-                // Test de visibilité
-                const isVisible = visibleBounds.contains([t.current_lat, t.current_lon]);
-                if (!isVisible) return;
+                if (!visibleBounds.contains([t.current_lat, t.current_lon])) return;
             }
+            candidates.push(t);
+        });
 
+        // En mode DOM, plafonner à MAX_DOM_MARKERS (en priorisant sélectionné, grandes lignes et retards) pour rester fluide
+        if (this.renderEngine === 'dom' && candidates.length > MAX_DOM_MARKERS) {
+            const score = (t) => {
+                if (this.selectedTrain && this.selectedTrain.train_number === t.train_number) return 100;
+                let s = 0;
+                if (t.product === 'TGV' || t.product === 'OUIGO' || t.product === 'INTERCITES') s += 4;
+                else if (t.product === 'TER') s += 2;
+                if (t.is_cancelled || t.delay_minutes > 3) s += 3;
+                return s;
+            };
+            candidates.sort((a, b) => score(b) - score(a));
+            candidates = candidates.slice(0, MAX_DOM_MARKERS);
+        }
+
+        candidates.forEach(t => {
+            const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
             toKeep.add(t.train_number);
 
             let marker = this.visibleMarkers.get(t.train_number);
@@ -667,6 +687,8 @@ const TrainMap = {
             trackPoints.push([t.dest_lat, t.dest_lon]);
 
             const pathLine = L.polyline(trackPoints, {
+                renderer: this.canvasRenderer,
+                interactive: false,
                 color: '#38bdf8',
                 weight: 3.5,
                 opacity: 0.9,
@@ -676,6 +698,7 @@ const TrainMap = {
             this.routeLayer.addLayer(pathLine);
 
             const origMarker = L.circleMarker([t.origin_lat, t.origin_lon], {
+                renderer: this.canvasRenderer,
                 radius: 5.5,
                 fillColor: '#10b981',
                 color: '#ffffff',
@@ -684,6 +707,7 @@ const TrainMap = {
             }).bindTooltip(`Départ : ${t.origin_name}`);
 
             const destMarker = L.circleMarker([t.dest_lat, t.dest_lon], {
+                renderer: this.canvasRenderer,
                 radius: 5.5,
                 fillColor: '#ef4444',
                 color: '#ffffff',
@@ -854,14 +878,35 @@ const TrainMap = {
         });
     },
 
-    // Légende des rails repliable (clic / clavier sur le titre de la section voies ferrées)
+    // Légende des rails repliable (+ légende compacte repliée par défaut sur mobile <= 768px)
     initLegendToggle() {
         const legend = document.querySelector('.map-legend');
         if (!legend || legend.dataset.collapsible) return;
         legend.dataset.collapsible = '1';
         const headers = legend.querySelectorAll('.legend-header');
+        const mainHeader = headers[0];
         const railHeader = headers.length > 1 ? headers[headers.length - 1] : headers[0];
-        if (!railHeader) return;
+
+        if (mainHeader) {
+            const isMobile = window.innerWidth <= 768;
+            if (isMobile) {
+                legend.classList.add('legend-mobile-collapsed');
+            }
+            mainHeader.classList.add('legend-main-toggle');
+            mainHeader.setAttribute('role', 'button');
+            mainHeader.setAttribute('tabindex', '0');
+            mainHeader.setAttribute('aria-expanded', String(!isMobile));
+            const toggleAll = () => {
+                const collapsed = legend.classList.toggle('legend-mobile-collapsed');
+                mainHeader.setAttribute('aria-expanded', String(!collapsed));
+            };
+            mainHeader.addEventListener('click', toggleAll);
+            mainHeader.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAll(); }
+            });
+        }
+
+        if (!railHeader || railHeader === mainHeader) return;
         const startCollapsed = window.innerWidth <= 768;
         if (startCollapsed) legend.classList.add('rails-collapsed');
         railHeader.setAttribute('role', 'button');

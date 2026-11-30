@@ -282,7 +282,7 @@ def main():
         assert not metrics["overlap"], f"Chevauchement détecté entre switcher et recherche train: {metrics}"
         print(f"[E2E] OK Desktop Leaflet + {metrics['canvases']} Canvas + {metrics['trains']} trains")
 
-        # Assertion 2 : Recherche train + Escape
+        # Assertion 2 : Recherche train + 1 seul <canvas> overlay + bouton Suivi caméra + Escape
         train_ok = cdp.eval_js("""(() => {
             const n = String(window.TrainMap.allTrains[0].train_number);
             const input = document.getElementById('trainSearchInput');
@@ -290,12 +290,31 @@ def main():
             document.getElementById('trainSearchBox').dispatchEvent(new Event('submit', { cancelable: true }));
             const vis = getComputedStyle(document.getElementById('trainDetailsDrawer')).display !== 'none';
             const title = document.getElementById('drawerTrainTitle').textContent;
+            const overlayCanvases = document.querySelectorAll('.leaflet-overlay-pane canvas').length;
+            const followBtn = document.getElementById('btnToggleFollow');
+            const followInitText = followBtn ? followBtn.textContent.trim() : '';
+            if (followBtn) followBtn.click();
+            const followOffText = followBtn ? followBtn.textContent.trim() : '';
+            if (followBtn) followBtn.click();
+            const followOnText = followBtn ? followBtn.textContent.trim() : '';
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
             const closed = getComputedStyle(document.getElementById('trainDetailsDrawer')).display === 'none';
-            return { n, vis, title, closed };
+            return { n, vis, title, overlayCanvases, followInitText, followOffText, followOnText, closed };
         })()""")
         assert train_ok["vis"] and train_ok["n"] in train_ok["title"] and train_ok["closed"], f"Recherche train / Escape KO: {train_ok}"
-        print(f"[E2E] OK Recherche train {train_ok['n']} + Escape")
+        assert train_ok["overlayCanvases"] == 1, f"2e canvas bloquant détecté dans overlay-pane: {train_ok}"
+        assert "Actif" in train_ok["followInitText"] and "Suivre ce train" in train_ok["followOffText"] and "Actif" in train_ok["followOnText"], f"Suivi caméra KO: {train_ok}"
+        print(f"[E2E] OK Recherche train {train_ok['n']}, 1 seul canvas overlay, suivi caméra & Escape")
+
+        # Assertion 2b : Mode DOM sous Tous plafonné (<= 250 marqueurs)
+        dom_ok = cdp.eval_js("""(() => {
+            document.getElementById('btnEngineDOM').click();
+            const count = document.querySelectorAll('.custom-train-icon').length;
+            document.getElementById('btnEngineCanvas').click();
+            return { count, backCanvas: window.TrainMap.renderEngine };
+        })()""")
+        assert dom_ok["count"] <= 250 and dom_ok["backCanvas"] == "canvas", f"Plafond DOM KO: {dom_ok}"
+        print(f"[E2E] OK Mode DOM plafonné à {dom_ok['count']} marqueurs (<= 250)")
 
         # Assertion 3 : Bascule Satellite Esri + Légende repliable
         sat_ok = cdp.eval_js("""(() => {
@@ -342,38 +361,53 @@ def main():
         assert on_state is True, "Bannière hors ligne non masquée au retour réseau"
         print("[E2E] OK Indicateur hors ligne / retour en ligne")
 
-        # Assertion 6 : Mobile 375x812 sans débordement ni chevauchement
+        # Assertion 6 : Mobile 375x812 (Carte sans chevauchement légende/attribution + Panneau sans débordement table/refresh)
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 812, "deviceScaleFactor": 2, "mobile": True})
+        cdp.call("Page.reload", {"ignoreCache": True})
+        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0)", timeout=20, desc="Reload mobile 375x812")
         time.sleep(0.3)
         mob = cdp.eval_js("""(() => {
-            document.getElementById('btnViewMap').click();
             const sw = document.documentElement.scrollWidth;
             const cw = document.documentElement.clientWidth;
             const lsw = document.querySelector('.map-layer-switcher').getBoundingClientRect();
             const sb = document.getElementById('trainSearchBox').getBoundingClientRect();
             const overlap = !(lsw.bottom <= sb.top || sb.bottom <= lsw.top || lsw.right <= sb.left || sb.right <= lsw.left);
-            const offenders = Array.from(document.querySelectorAll('body *')).filter(el => {
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && r.right > cw + 1;
-            }).slice(0, 6).map(el => ({ tag: el.tagName, id: el.id, cls: el.className, right: Math.round(el.getBoundingClientRect().right) }));
-            return { sw, cw, overlap, offenders };
-        })()""")
-        assert mob["sw"] <= mob["cw"] and not mob["overlap"], f"Mobile 375x812 KO: {mob}"
-        cdp.call("Emulation.clearDeviceMetricsOverride")
-        print("[E2E] OK Viewport mobile 375x812 sans overflow ni chevauchement")
+            const leg = document.querySelector('.map-legend').getBoundingClientRect();
+            const attr = document.querySelector('.leaflet-control-attribution').getBoundingClientRect();
+            const legOverlap = !(leg.bottom <= attr.top || attr.bottom <= leg.top || leg.right <= attr.left || attr.right <= leg.left);
+            const legendCollapsed = document.querySelector('.map-legend').classList.contains('legend-mobile-collapsed');
 
-        # Assertion 7 : Mode statique brut (sans {{) & simulation #demoBanner GitHub Pages
+            document.getElementById('btnViewBoard').click();
+            const tbl = document.querySelector('.sncf-board-table').getBoundingClientRect();
+            const ref = document.querySelector('.board-refresh-info').getBoundingClientRect();
+            return { sw, cw, overlap, legOverlap, legendCollapsed, tblRight: Math.round(tbl.right), refRight: Math.round(ref.right) };
+        })()""")
+        assert mob["sw"] <= mob["cw"] and not mob["overlap"], f"Mobile 375x812 carte KO: {mob}"
+        assert mob["legendCollapsed"] and not mob["legOverlap"], f"Mobile 375x812 légende/attribution KO: {mob}"
+        assert mob["tblRight"] <= 375 and mob["refRight"] <= 375, f"Mobile 375x812 panneau rogné: {mob}"
+        cdp.call("Emulation.clearDeviceMetricsOverride")
+        print(f"[E2E] OK Viewport mobile 375x812 (légende repliée, 0 chevauchement, table={mob['tblRight']}px)")
+
+        # Assertion 7 : Mode statique brut (sans {{), annuaire complet & horodatage snapshot hors github.io
         with open(os.path.join(WEB_DIR, "index.html"), "r", encoding="utf-8") as f:
             raw_html = f.read()
         assert "{{" not in raw_html and "}}" not in raw_html, "Tags {{ }} encore présents dans web/index.html !"
 
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
-        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap)", timeout=15, desc="Chargement statique brut")
-        cdp.eval_js("window.App.isStaticHost = true; window.App.refreshLiveData(); window.Boards.loadStationTimetable('87686006', 'Paris - Gare de Lyon');")
-        wait_js(cdp, "Boolean(!document.getElementById('demoBanner').hidden && window.TrainMap.allTrains.length > 0 && document.querySelectorAll('#boardTableBody .board-row').length > 0)", timeout=15, desc="Chargement snapshot statique")
-        demo_txt = cdp.eval_js("document.getElementById('demoBanner').textContent")
-        assert "Mode démo" in demo_txt and "données SNCF" in demo_txt, f"Bannière démo inattendue: {demo_txt}"
-        print(f"[E2E] OK Mode statique (GitHub Pages) + bandeau + vrais horaires snapshot: {demo_txt}")
+        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap && window.TrainMap.allTrains.length > 0 && !document.getElementById('demoBanner').hidden && window.App.allStationsCache.length > 2000 && document.querySelectorAll('#boardTableBody .board-row').length > 0)", timeout=15, desc="Chargement statique complet")
+        stat = cdp.eval_js("""(() => {
+            const syncTxt = document.getElementById('boardSyncTime').textContent;
+            const demoHidden = document.getElementById('demoBanner').hidden;
+            const demoTxt = document.getElementById('demoBanner').textContent;
+            const hasQuimper = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('quimper'));
+            const hasBiarritz = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('biarritz'));
+            const hasStEtienne = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('saint etienne'));
+            return { totalStations: window.App.allStationsCache.length, syncTxt, demoHidden, demoTxt, hasQuimper, hasBiarritz, hasStEtienne };
+        })()""")
+        assert not stat["demoHidden"] and "Mode démo" in stat["demoTxt"], f"Bannière démo KO: {stat}"
+        assert stat["syncTxt"].startswith("Données du "), f"Horodatage tableau hors github.io KO: {stat}"
+        assert stat["hasQuimper"] and stat["hasBiarritz"] and stat["hasStEtienne"], f"Annuaire/normalisation KO: {stat}"
+        print(f"[E2E] OK Mode statique ({stat['totalStations']} gares, Quimper/Biarritz/Saint-Etienne OK, sync='{stat['syncTxt']}')")
 
         print("\n>>> TOUS LES TESTS E2E HEADLESS SONT PASSÉS <<<")
     finally:

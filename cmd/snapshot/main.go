@@ -200,8 +200,8 @@ func main() {
 
 	// 2. Annuaire complet des gares françaises (stations.json)
 	sm := sncf.GetStationManager()
-	for i := 0; i < 60 && len(sm.GetAllStations()) < 1500; i++ {
-		time.Sleep(time.Second)
+	if !sm.WaitInitialLoad(90 * time.Second) {
+		log.Print("avertissement: délai dépassé pour le chargement complet des gares, export partiel")
 	}
 	allStations := sm.GetAllStations()
 	if err := exportStationsJSON(*outDir, allStations); err != nil {
