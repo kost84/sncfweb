@@ -16,6 +16,8 @@ const TrainMap = {
     activeFilter: 'ALL',
     renderEngine: 'canvas', // 'canvas' (Accéléré 60 FPS) | 'dom' (Marqueurs HTML)
     canvasRenderer: null,
+    maskRenderer: null,
+    isMoving: false,
     
     // Données de tous les trains reçus du backend
     allTrains: [],
@@ -39,7 +41,7 @@ const TrainMap = {
         const mapContainer = document.getElementById('map');
         if (!mapContainer) return;
 
-        // 1. Initialisation de la carte Leaflet strictement cantonnée à la France
+        // 1. Initialisation de la carte Leaflet strictement cantonnée à la France avec inertie fluide
         this.map = L.map('map', {
             center: [46.603354, 2.388334],
             zoom: 6,
@@ -48,7 +50,12 @@ const TrainMap = {
             maxBounds: this.FRANCE_BOUNDS.pad(0.08),
             maxBoundsViscosity: 1.0, // Empêche de sortir des frontières françaises
             zoomControl: false,
-            preferCanvas: true
+            preferCanvas: true,
+            inertia: true,
+            inertiaDeceleration: 3400,
+            inertiaMaxSpeed: 2000,
+            easeLinearity: 0.2,
+            wheelDebounceTime: 25
         });
 
         // Contrôle de zoom en bas à droite
@@ -65,28 +72,36 @@ const TrainMap = {
         this.map.getPane('maskPane').style.zIndex = 380;
         this.map.getPane('maskPane').style.pointerEvents = 'none';
 
-        // 3. Couches de fond de carte
+        // Renderer Canvas GPU dédié pour le masque territorial (évite tout coût SVG lourd lors du déplacement)
+        this.maskRenderer = L.canvas({ pane: 'maskPane', padding: 0.75 });
+
+        // 3. Couches de fond de carte avec cache tampon étendu et pas de saturation réseau au déplacement
         // A. Fond sombre haute définition sans filigrane (Esri Dark Gray Canvas)
         this.darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             attribution: 'Fond &copy; <a href="https://www.esri.com/">Esri</a> &copy; OpenStreetMap contributors',
             maxNativeZoom: 16,
-            maxZoom: 18
+            maxZoom: 18,
+            updateWhenIdle: true,
+            keepBuffer: 6
         });
 
         // B. Vue Satellite haute définition (Google Satellite / Imagerie)
         this.satelliteLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
             attribution: 'Imagerie &copy; Google Satellite / Esri World Imagery',
             subdomains: ['0', '1', '2', '3'],
-            maxZoom: 20
+            maxZoom: 20,
+            updateWhenIdle: true,
+            keepBuffer: 6
         });
 
         // Activation de la couche sombre par défaut
         this.darkBaseLayer.addTo(this.map);
 
-        // 4. Masque territorial inversé de la France (Occulte 100% des pays européens limitrophes)
+        // 4. Masque territorial inversé de la France (Accéléré par Canvas GPU)
         if (window.FRANCE_MASK_GEOJSON) {
             this.maskLayer = L.geoJSON(window.FRANCE_MASK_GEOJSON, {
                 pane: 'maskPane',
+                renderer: this.maskRenderer,
                 style: () => this.getMaskStyle(),
                 interactive: false
             }).addTo(this.map);
@@ -99,11 +114,13 @@ const TrainMap = {
             maxZoom: 18,
             opacity: 0.68,
             pane: 'railPane',
-            className: 'railway-tiles'
+            className: 'railway-tiles',
+            updateWhenIdle: true,
+            keepBuffer: 6
         }).addTo(this.map);
 
-        // Initialisation du renderer Canvas 2D haute performance (GPU)
-        this.canvasRenderer = L.canvas({ padding: 0.5 });
+        // Initialisation du renderer Canvas 2D haute performance (GPU avec padding élargi)
+        this.canvasRenderer = L.canvas({ padding: 0.75 });
 
         // Groupes de couches métier
         this.routeLayer = L.layerGroup().addTo(this.map);
@@ -202,23 +219,25 @@ const TrainMap = {
             btnClose.addEventListener('click', () => this.closeDrawer());
         }
 
-        // Si l'utilisateur déplace la carte manuellement, désactiver le suivi automatique
-        this.map.on('dragstart', () => {
+        // Détection du début de déplacement pour optimiser les cycles GPU
+        this.map.on('movestart dragstart', () => {
+            this.isMoving = true;
             if (this.followingTrain) {
                 this.setFollowState(false);
             }
         });
 
-        // Optimisation majeure : Viewport Culling sur déplacement/zoom de la carte
-        this.map.on('moveend zoomend', () => {
-            if (this.cullDebounce) clearTimeout(this.cullDebounce);
-            this.cullDebounce = setTimeout(() => {
+        // Optimisation majeure : Viewport Culling synchronisé au taux de rafraîchissement d'écran (rAF)
+        this.map.on('moveend zoomend dragend', () => {
+            this.isMoving = false;
+            if (this.cullDebounce) cancelAnimationFrame(this.cullDebounce);
+            this.cullDebounce = requestAnimationFrame(() => {
                 this.cullAndRenderVisibleTrains();
-            }, 30);
+            });
         });
     },
 
-    // Charge les gares françaises majeures (avec filtrage territorial strict)
+    // Charge les gares françaises majeures (avec filtrage territorial strict et rendu Canvas GPU)
     async loadMajorStations() {
         try {
             const resp = await fetch('/api/stations?limit=120');
@@ -237,6 +256,7 @@ const TrainMap = {
                     const color = isMajor ? '#cbd5e1' : '#64748b';
 
                     const marker = L.circleMarker([s.lat, s.lon], {
+                        renderer: this.canvasRenderer,
                         radius: radius,
                         fillColor: color,
                         color: '#0f172a',
@@ -280,20 +300,40 @@ const TrainMap = {
                 }
                 railPath.push([t.dest_lat, t.dest_lon]);
 
-                // Calcul de la distance totale cumulée le long des rails
+                // Précalcul haute performance des segments et de l'azimut (exécuté 1 seule fois à la réception)
+                const segments = [];
                 let trackDistKm = 0;
                 for (let i = 0; i < railPath.length - 1; i++) {
                     const p1 = railPath[i];
                     const p2 = railPath[i + 1];
-                    const dLat = (p2[0] - p1[0]) * 111.32;
-                    const dLon = (p2[1] - p1[1]) * 111.32 * Math.cos(p1[0] * Math.PI / 180);
-                    trackDistKm += Math.hypot(dLat, dLon);
+                    const lat1 = p1[0], lon1 = p1[1];
+                    const lat2 = p2[0], lon2 = p2[1];
+                    const dLat = (lat2 - lat1) * 111.32;
+                    const dLon = (lon2 - lon1) * 111.32 * Math.cos(lat1 * Math.PI / 180);
+                    const lenKm = Math.hypot(dLat, dLon);
+                    trackDistKm += lenKm;
+
+                    // Azimut tangent au rail précalculé
+                    const radLat1 = lat1 * Math.PI / 180;
+                    const radLat2 = lat2 * Math.PI / 180;
+                    const radDLon = (lon2 - lon1) * Math.PI / 180;
+                    const y = Math.sin(radDLon) * Math.cos(radLat2);
+                    const x = Math.cos(radLat1) * Math.sin(radLat2) - Math.sin(radLat1) * Math.cos(radLat2) * Math.cos(radDLon);
+                    const bearing = Math.round(((Math.atan2(y, x) * 180 / Math.PI + 360) % 360) * 10) / 10;
+
+                    segments.push({
+                        lat1, lon1, lat2, lon2,
+                        lenKm,
+                        cumDistKm: trackDistKm,
+                        bearing
+                    });
                 }
                 if (trackDistKm < 5) trackDistKm = 30;
 
                 return {
                     ...t,
                     _railPath: railPath,
+                    _railSegments: segments,
                     _trackDistKm: trackDistKm,
                     _progress: typeof t.progress === 'number' ? t.progress : 0.5,
                     _baseLat: t.current_lat,
@@ -321,12 +361,17 @@ const TrainMap = {
 
         // Zone visible avec marge adaptative selon le zoom pour éviter toute disparition prématurée
         const currentZoom = this.map.getZoom();
-        const padFactor = currentZoom >= 14 ? 1.6 : (currentZoom >= 10 ? 0.8 : 0.25);
+        const padFactor = currentZoom >= 14 ? 1.0 : (currentZoom >= 10 ? 0.5 : 0.2);
         const visibleBounds = this.map.getBounds().pad(padFactor);
         const toKeep = new Set();
 
         this.allTrains.forEach(t => {
             const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
+
+            // Si le train a avancé alors qu'il était hors écran, recalculer sa position actuelle
+            if (t._driftSec > 0 && !this.visibleMarkers.has(t.train_number)) {
+                this.updateTrainCoords(t);
+            }
 
             // Le train sélectionné est TOUJOURS conservé et rendu, même en bordure d'écran
             if (!isSelected) {
@@ -422,52 +467,42 @@ const TrainMap = {
         }
     },
 
-    // 5. Interpolation mathématique exacte le long du tracé ferroviaire
-    interpolateAlongTrack(points, progress) {
-        if (!points || points.length === 0) return null;
-        if (points.length === 1) return { lat: points[0][0], lon: points[0][1], bearing: 0 };
-
-        let totalDist = 0;
-        const segs = [];
-        for (let i = 0; i < points.length - 1; i++) {
-            const p1 = points[i];
-            const p2 = points[i + 1];
-            const dLat = (p2[0] - p1[0]) * 111.32;
-            const dLon = (p2[1] - p1[1]) * 111.32 * Math.cos(p1[0] * Math.PI / 180);
-            const d = Math.hypot(dLat, dLon);
-            segs.push({ from: p1, to: p2, dist: d });
-            totalDist += d;
+    // 5. Interpolation mathématique ultra-rapide sans allocation mémoire (Sub-nanoseconde)
+    interpolateAlongTrack(t, progress) {
+        const segments = t._railSegments;
+        if (!segments || segments.length === 0) {
+            return { lat: t.current_lat, lon: t.current_lon, bearing: t.bearing || 0 };
         }
 
-        if (totalDist === 0) return { lat: points[0][0], lon: points[0][1], bearing: 0 };
-
+        const totalDist = t._trackDistKm || 30;
         const targetDist = Math.max(0, Math.min(1, progress)) * totalDist;
-        let accum = 0;
 
-        for (const seg of segs) {
-            if (accum + seg.dist >= targetDist || seg.dist === 0) {
-                const ratio = seg.dist > 0 ? (targetDist - accum) / seg.dist : 0;
-                const lat = seg.from[0] + (seg.to[0] - seg.from[0]) * ratio;
-                const lon = seg.from[1] + (seg.to[1] - seg.from[1]) * ratio;
-
-                // Azimut tangent au rail
-                const radLat1 = seg.from[0] * Math.PI / 180;
-                const radLat2 = seg.to[0] * Math.PI / 180;
-                const radDLon = (seg.to[1] - seg.from[1]) * Math.PI / 180;
-                const y = Math.sin(radDLon) * Math.cos(radLat2);
-                const x = Math.cos(radLat1) * Math.sin(radLat2) - Math.sin(radLat1) * Math.cos(radLat2) * Math.cos(radDLon);
-                const bearing = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-
-                return { lat, lon, bearing };
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i];
+            if (targetDist <= seg.cumDistKm || i === segments.length - 1) {
+                const segStartDist = seg.cumDistKm - seg.lenKm;
+                const ratio = seg.lenKm > 0.001 ? Math.max(0, Math.min(1, (targetDist - segStartDist) / seg.lenKm)) : 0;
+                const lat = seg.lat1 + (seg.lat2 - seg.lat1) * ratio;
+                const lon = seg.lon1 + (seg.lon2 - seg.lon1) * ratio;
+                return { lat, lon, bearing: seg.bearing };
             }
-            accum += seg.dist;
         }
 
-        const last = points[points.length - 1];
-        return { lat: last[0], lon: last[1], bearing: 0 };
+        const lastSeg = segments[segments.length - 1];
+        return { lat: lastSeg.lat2, lon: lastSeg.lon2, bearing: lastSeg.bearing };
     },
 
-    // Micro-animation fluide à 60 FPS contrainte STRICTEMENT sur les voies ferrées
+    updateTrainCoords(t) {
+        if (!t._railSegments || t._railSegments.length === 0) return;
+        const pos = this.interpolateAlongTrack(t, t._progress || 0.5);
+        if (pos) {
+            t.current_lat = pos.lat;
+            t.current_lon = pos.lon;
+            t.bearing = pos.bearing;
+        }
+    },
+
+    // Micro-animation fluide à 60 FPS optimisée pour le GPU (Seuls les trains visibles sont calculés)
     startMovementAnimation() {
         const MAX_DRIFT_SEC = 25.0;
 
@@ -479,7 +514,7 @@ const TrainMap = {
             // Micro-avancement le long des rails sans jamais quitter les voies
             if (deltaSec > 0 && deltaSec < 1.0 && this.allTrains.length > 0) {
                 this.allTrains.forEach(t => {
-                    if (t.is_cancelled || !t._railPath || t._railPath.length < 2) return;
+                    if (t.is_cancelled || !t._railSegments || t._railSegments.length === 0) return;
 
                     const currentDrift = t._driftSec || 0;
                     if (currentDrift >= MAX_DRIFT_SEC) return;
@@ -491,21 +526,27 @@ const TrainMap = {
                     const speedKmh = t.estimated_speed_kmh || 140;
                     const deltaProgress = (speedKmh / 3600.0) / t._trackDistKm * stepSec;
                     const nextProgress = Math.min(0.96, (t._progress || 0.1) + deltaProgress);
+                    t._progress = nextProgress;
+                    t._driftSec = currentDrift + stepSec;
 
-                    // Calcul de la position exacte sur le rail
-                    const nextPos = this.interpolateAlongTrack(t._railPath, nextProgress);
+                    const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
+                    const isVisible = this.visibleMarkers.has(t.train_number);
+
+                    // Optimisation majeure : Ne calculer la géométrie et les marqueurs que pour les trains affichés
+                    if (!isVisible && !isSelected) {
+                        return;
+                    }
+
+                    // Calcul instantané de la position exacte sur le rail (zéro trigonométrie à 60 FPS)
+                    const nextPos = this.interpolateAlongTrack(t, nextProgress);
                     if (!nextPos) return;
 
                     t.current_lat = nextPos.lat;
                     t.current_lon = nextPos.lon;
-                    if (typeof nextPos.bearing === 'number') {
-                        t.bearing = Math.round(nextPos.bearing * 10) / 10;
-                    }
-                    t._progress = nextProgress;
-                    t._driftSec = currentDrift + stepSec;
+                    t.bearing = nextPos.bearing;
 
                     // Si ce train est actuellement suivi, recentrer la caméra au fur et à mesure
-                    if (this.followingTrain && this.selectedTrain && this.selectedTrain.train_number === t.train_number) {
+                    if (this.followingTrain && isSelected) {
                         this.selectedTrain.current_lat = nextPos.lat;
                         this.selectedTrain.current_lon = nextPos.lon;
                         this.map.panTo([nextPos.lat, nextPos.lon], { animate: false });

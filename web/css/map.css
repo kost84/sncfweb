@@ -6,6 +6,22 @@
     height: 100%;
     width: 100%;
     background: #090d16;
+    transform: translateZ(0);
+    will-change: transform;
+}
+
+/* Optimisation GPU Leaflet pour un déplacement fluide à 60 FPS */
+.leaflet-container {
+    transform: translateZ(0);
+}
+
+.leaflet-pane > svg,
+.leaflet-pane > canvas {
+    will-change: transform;
+}
+
+.leaflet-tile {
+    will-change: transform;
 }
 
 .map-legend {
