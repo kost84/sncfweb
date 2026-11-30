@@ -2,9 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"sncfweb/internal/sncf"
 )
@@ -108,6 +110,61 @@ func (h *APIHandlers) HandleLiveTrains(w http.ResponseWriter, r *http.Request) {
 		"stats":  stats,
 		"trains": trains,
 	})
+}
+
+// HandleTrainsStream implémente le flux temps réel Server-Sent Events (SSE)
+func (h *APIHandlers) HandleTrainsStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "Streaming SSE non supporté", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	ch, initialTrains, initialStats := h.tracker.SubscribeStream()
+	defer h.tracker.UnsubscribeStream(ch)
+
+	// Envoyer immédiatement l'état initial des trains
+	initialPayload := sncf.SSEEventPayload{
+		Type:   "init",
+		Stats:  initialStats,
+		Total:  len(initialTrains),
+		Trains: initialTrains,
+	}
+	initialBytes, _ := json.Marshal(initialPayload)
+	fmt.Fprintf(w, "event: trains\ndata: %s\n\n", initialBytes)
+	flusher.Flush()
+
+	// Keep-alive ticker pour maintenir la connexion active
+	keepAliveTicker := time.NewTicker(15 * time.Second)
+	defer keepAliveTicker.Stop()
+
+	notify := r.Context().Done()
+
+	for {
+		select {
+		case <-notify:
+			return
+		case <-keepAliveTicker.C:
+			fmt.Fprintf(w, ": keepalive\n\n")
+			flusher.Flush()
+		case update, ok := <-ch:
+			if !ok {
+				return
+			}
+			dataBytes, err := json.Marshal(update)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "event: trains\ndata: %s\n\n", dataBytes)
+			flusher.Flush()
+		}
+	}
 }
 
 // HandleTrainDetails renvoie les informations d'un train par son numéro

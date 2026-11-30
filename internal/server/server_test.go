@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,5 +120,57 @@ func TestAPIEndpoints(t *testing.T) {
 
 	if rrTrains.Code != http.StatusOK {
 		t.Errorf("/api/trains/live code 200 attendu, obtenu %d", rrTrains.Code)
+	}
+}
+
+func TestGzipCompression(t *testing.T) {
+	srv := NewServer("../../web")
+	handler := gzipMiddleware(srv.mux)
+
+	req, _ := http.NewRequest("GET", "/api/stats", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate")
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Errorf("Code 200 attendu avec Gzip, obtenu %d", rr.Code)
+	}
+
+	encoding := rr.Header().Get("Content-Encoding")
+	if encoding != "gzip" {
+		t.Errorf("Content-Encoding attendu 'gzip', obtenu '%s'", encoding)
+	}
+}
+
+func TestSSEEndpointInitialEvent(t *testing.T) {
+	srv := NewServer("../../web")
+
+	// Tester que l'endpoint SSE refuse d'être compressé par gzip et initialise le flux
+	handler := gzipMiddleware(srv.mux)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", "/api/trains/stream", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	// Annuler immédiatement le contexte pour sortir de la boucle infinie SSE
+	cancel()
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	contentType := rr.Header().Get("Content-Type")
+	if contentType != "text/event-stream" {
+		t.Errorf("Content-Type attendu 'text/event-stream', obtenu '%s'", contentType)
+	}
+
+	encoding := rr.Header().Get("Content-Encoding")
+	if encoding == "gzip" {
+		t.Errorf("Le flux SSE ne doit pas être compressé en gzip")
+	}
+
+	body := rr.Body.String()
+	if !strings.Contains(body, "event: trains") {
+		t.Errorf("L'événement 'event: trains' est manquant dans le flux initial: %s", body)
 	}
 }

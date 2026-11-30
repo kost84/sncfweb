@@ -68,7 +68,7 @@
 .map-layer-switcher {
     position: absolute;
     top: 18px;
-    right: 18px;
+    left: 18px;
     background: rgba(15, 23, 42, 0.92);
     backdrop-filter: blur(12px);
     border: 1px solid var(--border-color);

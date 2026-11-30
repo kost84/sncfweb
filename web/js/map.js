@@ -14,6 +14,8 @@ const TrainMap = {
     stationsLayer: null,
     routeLayer: null,
     activeFilter: 'ALL',
+    renderEngine: 'canvas', // 'canvas' (Accéléré 60 FPS) | 'dom' (Marqueurs HTML)
+    canvasRenderer: null,
     
     // Données de tous les trains reçus du backend
     allTrains: [],
@@ -100,6 +102,9 @@ const TrainMap = {
             className: 'railway-tiles'
         }).addTo(this.map);
 
+        // Initialisation du renderer Canvas 2D haute performance (GPU)
+        this.canvasRenderer = L.canvas({ padding: 0.5 });
+
         // Groupes de couches métier
         this.routeLayer = L.layerGroup().addTo(this.map);
         this.stationsLayer = L.layerGroup().addTo(this.map);
@@ -160,12 +165,35 @@ const TrainMap = {
         });
     },
 
+    // Bascule entre Moteur Canvas 2D (Accéléré 60 FPS) et Marqueurs DOM standards
+    setRenderEngine(engine) {
+        if (engine === this.renderEngine) return;
+        this.renderEngine = engine;
+
+        // Vider les marqueurs actuels
+        this.trainsLayer.clearLayers();
+        this.visibleMarkers.clear();
+
+        // Mettre à jour les boutons d'interface
+        const btnCanvas = document.getElementById('btnEngineCanvas');
+        const btnDOM = document.getElementById('btnEngineDOM');
+        if (btnCanvas) btnCanvas.classList.toggle('active', engine === 'canvas');
+        if (btnDOM) btnDOM.classList.toggle('active', engine === 'dom');
+
+        // Réafficher immédiatement avec le nouveau moteur
+        this.cullAndRenderVisibleTrains();
+    },
+
     bindLayerSwitcherEvents() {
         const btnDark = document.getElementById('btnLayerDark');
         const btnSat = document.getElementById('btnLayerSatellite');
+        const btnCanvas = document.getElementById('btnEngineCanvas');
+        const btnDOM = document.getElementById('btnEngineDOM');
 
         if (btnDark) btnDark.addEventListener('click', () => this.setBaseLayer('dark'));
         if (btnSat) btnSat.addEventListener('click', () => this.setBaseLayer('satellite'));
+        if (btnCanvas) btnCanvas.addEventListener('click', () => this.setRenderEngine('canvas'));
+        if (btnDOM) btnDOM.addEventListener('click', () => this.setRenderEngine('dom'));
     },
 
     bindEvents() {
@@ -294,40 +322,68 @@ const TrainMap = {
 
             let marker = this.visibleMarkers.get(t.train_number);
             if (!marker) {
-                // Créer le marqueur DOM sobre et net (sans halo néon)
                 let statusColor = '#10b981';
                 if (t.is_cancelled || t.delay_minutes > 15) statusColor = '#ef4444';
                 else if (t.delay_minutes > 3) statusColor = '#f59e0b';
 
-                const iconHtml = `
-                    <div class="train-pin-wrapper" id="pin-${t.train_number}" style="transform: rotate(${t.bearing}deg);" title="Train ${t.train_number}">
-                        <div class="train-pin" style="background-color: ${statusColor};">
-                            <svg viewBox="0 0 24 24" width="9" height="9" fill="#ffffff" aria-hidden="true">
-                                <polygon points="12,3 20,20 12,16 4,20"/>
-                            </svg>
+                if (this.renderEngine === 'canvas') {
+                    // Moteur matériel Canvas 2D (Dessin GPU direct sans impact sur le DOM)
+                    marker = L.circleMarker([t.current_lat, t.current_lon], {
+                        renderer: this.canvasRenderer,
+                        radius: isSelected ? 8 : 5.5,
+                        fillColor: statusColor,
+                        color: isSelected ? '#38bdf8' : '#ffffff',
+                        weight: isSelected ? 3 : 1.5,
+                        opacity: 1,
+                        fillOpacity: 0.95
+                    });
+                } else {
+                    // Moteur standard DOM HTML/SVG avec flèche directionnelle
+                    const iconHtml = `
+                        <div class="train-pin-wrapper" id="pin-${t.train_number}" style="transform: rotate(${t.bearing}deg);" title="Train ${t.train_number}">
+                            <div class="train-pin" style="background-color: ${statusColor};">
+                                <svg viewBox="0 0 24 24" width="9" height="9" fill="#ffffff" aria-hidden="true">
+                                    <polygon points="12,3 20,20 12,16 4,20"/>
+                                </svg>
+                            </div>
                         </div>
-                    </div>
-                `;
+                    `;
 
-                const trainIcon = L.divIcon({
-                    className: 'custom-train-icon',
-                    html: iconHtml,
-                    iconSize: [18, 18],
-                    iconAnchor: [9, 9]
-                });
+                    const trainIcon = L.divIcon({
+                        className: 'custom-train-icon',
+                        html: iconHtml,
+                        iconSize: [18, 18],
+                        iconAnchor: [9, 9]
+                    });
 
-                marker = L.marker([t.current_lat, t.current_lon], { icon: trainIcon });
+                    marker = L.marker([t.current_lat, t.current_lon], { icon: trainIcon });
+                }
+
                 marker.trainData = t;
                 marker.on('click', () => this.selectTrain(marker.trainData));
                 this.trainsLayer.addLayer(marker);
                 this.visibleMarkers.set(t.train_number, marker);
             } else {
-                // Marqueur déjà existant : mise à jour position et orientation backend
+                // Marqueur déjà existant : mise à jour position et style
                 marker.setLatLng([t.current_lat, t.current_lon]);
                 marker.trainData = t;
-                const pin = document.getElementById(`pin-${t.train_number}`);
-                if (pin) {
-                    pin.style.transform = `rotate(${t.bearing}deg)`;
+
+                if (this.renderEngine === 'canvas') {
+                    let statusColor = '#10b981';
+                    if (t.is_cancelled || t.delay_minutes > 15) statusColor = '#ef4444';
+                    else if (t.delay_minutes > 3) statusColor = '#f59e0b';
+
+                    marker.setStyle({
+                        radius: isSelected ? 8 : 5.5,
+                        fillColor: statusColor,
+                        color: isSelected ? '#38bdf8' : '#ffffff',
+                        weight: isSelected ? 3 : 1.5
+                    });
+                } else {
+                    const pin = document.getElementById(`pin-${t.train_number}`);
+                    if (pin) {
+                        pin.style.transform = `rotate(${t.bearing}deg)`;
+                    }
                 }
             }
         });

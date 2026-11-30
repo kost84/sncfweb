@@ -7,10 +7,14 @@ window.App = {
     currentView: 'map', // 'map' ou 'board'
     liveTrains: [],
     searchDebounce: null,
+    sseSource: null,
+    sseConnected: false,
+    fallbackInterval: null,
 
     init() {
         console.log('[Agent 1 - Frontend] Initialisation de SNCFWeb...');
         this.hydrateFromServer();
+        this.registerServiceWorker();
         TrainMap.init();
         Boards.init();
         this.bindNavigation();
@@ -18,12 +22,72 @@ window.App = {
         this.bindFilters();
         this.bindQuickStations();
 
-        // Premier chargement des données
-        this.refreshLiveData();
+        // 1. Connexion au flux SSE en direct (Server-Sent Events)
+        this.connectSSE();
 
-        // Rafraîchissement régulier des trains toutes les 25 secondes
-        setInterval(() => {
-            this.refreshLiveData(true);
+        // 2. Fallback de sécurité (polling si SSE indisponible ou coupé)
+        this.startPollingFallback();
+    },
+
+    // Connexion au flux Server-Sent Events pour réception instantanée des positions
+    connectSSE() {
+        if (!window.EventSource) {
+            console.warn('[Agent 1 - SSE] EventSource non supporté, repli sur le polling standard');
+            this.refreshLiveData();
+            return;
+        }
+
+        if (this.sseSource) {
+            this.sseSource.close();
+        }
+
+        const pillText = document.getElementById('livePillText');
+
+        try {
+            console.log('[Agent 1 - SSE] Connexion au flux persistant /api/trains/stream...');
+            this.sseSource = new EventSource('/api/trains/stream');
+
+            this.sseSource.addEventListener('trains', (e) => {
+                try {
+                    const data = JSON.parse(e.data);
+                    if (data && data.trains) {
+                        this.liveTrains = data.trains;
+                        TrainMap.updateTrains(this.liveTrains);
+                    }
+                    if (data && data.stats) {
+                        this.updateKPIs(data.stats);
+                    }
+                    this.sseConnected = true;
+                    if (pillText) pillText.textContent = 'SSE DIRECT';
+                } catch (err) {
+                    console.error('[Agent 1 - SSE] Erreur traitement paquet SSE:', err);
+                }
+            });
+
+            this.sseSource.onerror = (err) => {
+                this.sseConnected = false;
+                if (pillText) pillText.textContent = 'RECONNEXION...';
+                // Requête ponctuelle de secours pendant la reconnexion
+                this.refreshLiveData(true);
+            };
+
+            this.sseSource.onopen = () => {
+                console.log('[Agent 1 - SSE] Flux SSE connecté');
+                this.sseConnected = true;
+                if (pillText) pillText.textContent = 'SSE DIRECT';
+            };
+        } catch (err) {
+            console.error('[Agent 1 - SSE] Impossible d\'établir la connexion SSE:', err);
+            this.refreshLiveData();
+        }
+    },
+
+    startPollingFallback() {
+        if (this.fallbackInterval) clearInterval(this.fallbackInterval);
+        this.fallbackInterval = setInterval(() => {
+            if (!this.sseConnected) {
+                this.refreshLiveData(true);
+            }
         }, 25000);
     },
 
@@ -38,6 +102,17 @@ window.App = {
             }
         } catch (e) {
             // Ignorer si pas de payload ou si static
+        }
+    },
+
+    // Enregistrement PWA Service Worker (Cache offline & mode standalone)
+    registerServiceWorker() {
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js')
+                    .then((reg) => console.log('[Agent 2 - PWA] Service Worker actif (scope: ' + reg.scope + ')'))
+                    .catch((err) => console.warn('[Agent 2 - PWA] Erreur enregistrement Service Worker:', err));
+            });
         }
     },
 

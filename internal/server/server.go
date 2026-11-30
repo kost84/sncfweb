@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -49,6 +50,7 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("/api/stations", s.handlers.HandleStations)
 	s.mux.HandleFunc("/api/stations/", s.handlers.HandleStationTimetable)
 	s.mux.HandleFunc("/api/trains/live", s.handlers.HandleLiveTrains)
+	s.mux.HandleFunc("/api/trains/stream", s.handlers.HandleTrainsStream)
 	s.mux.HandleFunc("/api/trains/", s.handlers.HandleTrainDetails)
 	s.mux.HandleFunc("/api/stats", s.handlers.HandleStats)
 	s.mux.HandleFunc("/api/health", s.handlers.HandleHealth)
@@ -152,16 +154,61 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 
 // Start lance le serveur sur le port spécifié
 func (s *Server) Start(port string) error {
+	handler := loggingMiddleware(gzipMiddleware(s.mux))
+
 	server := &http.Server{
 		Addr:         ":" + port,
-		Handler:      loggingMiddleware(s.mux),
+		Handler:      handler,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
-	log.Printf("[Agent 2 - Backend Golang] Serveur prêt et à l'écoute sur http://localhost:%s (Mode HTML Dynamique activé)", port)
+	log.Printf("[Agent 2 - Backend Golang] Serveur prêt et à l'écoute sur http://localhost:%s (Mode HTML Dynamique, Gzip & SSE activés)", port)
 	return server.ListenAndServe()
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	writer *gzip.Writer
+}
+
+func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	return g.writer.Write(b)
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if g.writer != nil {
+		_ = g.writer.Flush()
+	}
+	if f, ok := g.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Ne jamais compresser les flux SSE afin de garantir la livraison en continu
+		if strings.HasPrefix(r.URL.Path, "/api/trains/stream") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Vérifier si le client supporte gzip
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Vary", "Accept-Encoding")
+
+		gz := gzip.NewWriter(w)
+		defer gz.Close()
+
+		gzw := &gzipResponseWriter{ResponseWriter: w, writer: gz}
+		next.ServeHTTP(gzw, r)
+	})
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {
