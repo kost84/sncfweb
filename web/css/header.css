@@ -1,10 +1,10 @@
 /* ==========================================================================
-   VOIE WEB - Barre d'en-tête, Logo & KPIs Réseau
+   VOIE WEB - Barre d'en-tête institutionnelle & Indicateurs réseau
    ========================================================================== */
 
 .app-header {
-    background: #090f1d;
-    border-bottom: 1px solid var(--border-color);
+    background: var(--sncf-navy);
+    border-bottom: 3px solid var(--sncf-blue);
     padding: 8px 18px;
     display: flex;
     align-items: center;
@@ -29,112 +29,123 @@
 .brand-logo-img {
     height: 36px;
     width: auto;
-    border-radius: 6px;
+    border-radius: 4px;
     object-fit: contain;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: none;
 }
 
 .brand-text {
     display: flex;
     align-items: baseline;
-    font-size: 19px;
-    font-weight: 900;
-    letter-spacing: 0.8px;
-    margin-left: 9px;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    margin-left: 8px;
     line-height: 1;
 }
 
 .brand-voie {
-    color: var(--brand-coral);
-    font-weight: 900;
+    color: #ffffff;
+    font-weight: 800;
 }
 
 .brand-web {
-    color: var(--brand-cyan);
-    font-weight: 800;
-    margin-left: 3px;
+    color: #7dd3fc;
+    font-weight: 600;
+    margin-left: 4px;
 }
 
 .live-pill {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: rgba(16, 185, 129, 0.08);
-    border: 1px solid rgba(16, 185, 129, 0.3);
-    color: #10b981;
+    background: var(--sncf-navy-alt);
+    border: 1px solid var(--sncf-navy-border);
+    color: #dbeafe;
     padding: 3px 8px;
-    border-radius: 4px;
+    border-radius: 3px;
     font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.5px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .pulse-dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    background: #10b981;
-    animation: pulse 2s infinite ease-in-out;
+    background: #22c55e;
+    animation: pulse 2.4s infinite ease-in-out;
 }
 
 .live-pill.offline {
-    background: rgba(239, 68, 68, 0.12);
-    border-color: rgba(239, 68, 68, 0.4);
-    color: #f87171;
+    background: var(--sncf-red);
+    border-color: var(--sncf-red);
+    color: #ffffff;
 }
 
 .live-pill.offline .pulse-dot {
-    background: #ef4444;
+    background: #ffffff;
     animation: none;
 }
 
 @keyframes pulse {
-    0% { transform: scale(0.9); opacity: 0.5; }
-    50% { transform: scale(1.2); opacity: 1; }
-    100% { transform: scale(0.9); opacity: 0.5; }
+    0% { opacity: 0.65; }
+    50% { opacity: 1; }
+    100% { opacity: 0.65; }
 }
 
-/* KPIs Réseau en direct (Style transport professionnel) */
+/* KPIs Réseau en direct (Sobres, sans boîte imbriquée) */
 .kpi-bar {
     display: flex;
     align-items: center;
-    gap: 20px;
-    background: rgba(15, 23, 42, 0.6);
-    padding: 5px 16px;
-    border-radius: 6px;
-    border: 1px solid var(--border-color);
+    gap: 0;
+    background: transparent;
+    padding: 0;
+    border: none;
 }
 
 .kpi-item {
     display: flex;
     flex-direction: column;
     white-space: nowrap;
+    padding: 0 14px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.kpi-item:first-child {
+    border-left: none;
+    padding-left: 0;
 }
 
 .kpi-label {
     font-size: 10px;
     text-transform: uppercase;
-    color: var(--text-muted);
-    letter-spacing: 0.4px;
+    color: #9fb3cc;
+    letter-spacing: 0.3px;
     font-weight: 600;
     white-space: nowrap;
 }
 
 .kpi-value {
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 700;
-    font-family: var(--font-mono);
-    color: var(--text-primary);
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+    color: #ffffff;
     white-space: nowrap;
 }
 
-.highlight-green { color: #10b981; }
-.highlight-orange { color: #f59e0b; }
-.highlight-red { color: #f43f5e; }
+.kpi-value.highlight-green { color: #86efac; }
+.kpi-value.highlight-orange { color: #fcd34d; }
+.kpi-value.highlight-red { color: #fca5a5; }
 
-/* Commandes de navigation & Bascule de vue (Zéro aberration chromatique) */
+.highlight-green { color: #86efac; }
+.highlight-orange { color: #fcd34d; }
+.highlight-red { color: #fca5a5; }
+
+/* Commandes de navigation & Bascule de vue */
 .nav-controls {
     display: flex;
     align-items: center;
@@ -143,10 +154,10 @@
 
 .view-switch {
     display: flex;
-    background: #0f172a;
-    border-radius: 6px;
+    background: var(--sncf-navy-alt);
+    border-radius: 4px;
     padding: 2px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--sncf-navy-border);
 }
 
 .nav-btn {
@@ -155,9 +166,9 @@
     gap: 6px;
     background: transparent;
     border: none;
-    color: var(--text-secondary);
-    padding: 6px 13px;
-    border-radius: 4px;
+    color: #cbd5e1;
+    padding: 6px 12px;
+    border-radius: 3px;
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
@@ -165,13 +176,13 @@
 }
 
 .nav-btn:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.05);
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.08);
 }
 
 .nav-btn.active {
-    background: var(--brand-blue);
-    color: #ffffff;
+    background: #ffffff;
+    color: var(--sncf-navy);
     box-shadow: none;
 }
 
@@ -179,11 +190,11 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #0f172a;
-    border: 1px solid var(--border-color);
-    color: var(--text-primary);
-    padding: 6px 13px;
-    border-radius: 6px;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #f8fafc;
+    padding: 6px 12px;
+    border-radius: 4px;
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
@@ -191,6 +202,6 @@
 }
 
 .action-btn:hover {
-    background: var(--bg-hover);
-    border-color: rgba(255, 255, 255, 0.15);
+    background: var(--sncf-navy-alt);
+    border-color: rgba(255, 255, 255, 0.4);
 }

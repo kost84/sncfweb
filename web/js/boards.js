@@ -11,6 +11,8 @@ const Boards = {
     refreshInterval: null,
 
     init() {
+        const bv = document.getElementById('boardView');
+        if (bv) bv.dataset.mode = this.currentTab;
         this.startClock();
         this.bindEvents();
         this.loadStationTimetable(this.currentUIC, this.currentStationName);
@@ -45,6 +47,8 @@ const Boards = {
         if (tabDep && tabArr) {
             tabDep.addEventListener('click', () => {
                 this.currentTab = 'departures';
+                const bv = document.getElementById('boardView');
+                if (bv) bv.dataset.mode = 'departures';
                 tabDep.classList.add('active');
                 tabDep.setAttribute('aria-selected', 'true');
                 tabArr.classList.remove('active');
@@ -55,6 +59,8 @@ const Boards = {
 
             tabArr.addEventListener('click', () => {
                 this.currentTab = 'arrivals';
+                const bv = document.getElementById('boardView');
+                if (bv) bv.dataset.mode = 'arrivals';
                 tabArr.classList.add('active');
                 tabArr.setAttribute('aria-selected', 'true');
                 tabDep.classList.remove('active');
@@ -132,7 +138,7 @@ const Boards = {
         } catch (err) {
             console.error('Erreur chargement horaires:', err);
             if (tbody) {
-                tbody.innerHTML = `<tr><td colspan="6" class="loading-cell" style="color:#f87171;">Impossible de charger les horaires en direct pour cette gare (${err.message})</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="loading-cell loading-error">Impossible de charger les horaires en direct pour cette gare (${err.message})</td></tr>`;
             }
         }
     },

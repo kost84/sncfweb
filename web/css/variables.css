@@ -1,39 +1,53 @@
 /* ==========================================================================
-   VOIE WEB - Variables & Thème Professionnel Transport
+   VOIE WEB - Variables & Charte Ferroviaire SNCF
    ========================================================================== */
 
 :root {
-    /* Nuances de fond ultra-profondes (Hall de gare & Carte) */
-    --bg-dark: #070c18;
-    --bg-panel: #0c1424;
-    --bg-card: #121c32;
-    --bg-hover: #1b2944;
-    --bg-table-stripe: #09101f;
-    --border-color: rgba(255, 255, 255, 0.08);
-    --border-subtle: rgba(255, 255, 255, 0.04);
-    
-    /* Textes ultra-contrastés (WCAG AA+) */
-    --text-primary: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
-    
-    /* Identité Voie Web (couleurs exactes du nouveau logo) */
-    --brand-coral: #fb7185;
-    --brand-cyan: #38bdf8;
-    --brand-blue: #0284c7;
+    /* Surfaces claires institutionnelles */
+    --surface-page: #f0f2f5;
+    --surface-white: #ffffff;
+    --surface-subtle: #f4f6f9;
+    --surface-hover: #e8eef5;
+    --border-color: #d6dde6;
+    --border-strong: #b8c4d4;
 
-    /* Signalétique ferroviaire authentique */
-    --voie-amber: #f59e0b;
-    --voie-amber-bg: rgba(245, 158, 11, 0.08);
-    --voie-amber-border: rgba(245, 158, 11, 0.45);
-    --status-ontime: #10b981;
-    --status-delayed: #f59e0b;
-    --status-cancelled: #ef4444;
+    /* Textes contrastés */
+    --text-primary: #111827;
+    --text-secondary: #374151;
+    --text-muted: #5a6577;
 
-    /* Typographies professionnelles */
+    /* Charte SNCF & Transport */
+    --sncf-navy: #0c1b33;
+    --sncf-navy-alt: #162a49;
+    --sncf-navy-border: #22395e;
+    --sncf-blue: #0088ce;
+    --sncf-blue-dark: #0066a1;
+    --sncf-carmine: #8b1143;
+    --sncf-purple: #6e1e78;
+    --sncf-ouigo: #0077b6;
+    --sncf-ouigo-pink: #e5007d;
+    --sncf-yellow: #ffd400;
+    --sncf-amber: #ffb612;
+    --sncf-red: #d52b1e;
+    --sncf-green: #007a53;
+
+    /* Couleurs officielles des tableaux d'affichage CATI en gare */
+    --board-dep-head: #002359;
+    --board-dep-row: #00347a;
+    --board-dep-row-alt: #002c69;
+    --board-dep-hover: #004296;
+    --board-dep-accent: #003c8f;
+
+    --board-arr-head: #003e2a;
+    --board-arr-row: #005b3e;
+    --board-arr-row-alt: #004e35;
+    --board-arr-hover: #006c4a;
+    --board-arr-accent: #006342;
+
+    /* Typographies */
     --font-main: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --transition-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-fast: 0.12s ease;
 }
 
 * {
@@ -49,13 +63,13 @@ html, body {
 }
 
 :focus-visible {
-    outline: 2px solid var(--brand-cyan);
+    outline: 2px solid var(--sncf-blue);
     outline-offset: 2px;
 }
 
 body {
     font-family: var(--font-main);
-    background-color: var(--bg-dark);
+    background-color: var(--surface-page);
     color: var(--text-primary);
     overflow: hidden;
     height: 100vh;
@@ -88,7 +102,7 @@ body {
 }
 
 .app-footer {
-    background: #0a0e19;
+    background: var(--surface-subtle);
     border-top: 1px solid var(--border-color);
     padding: 8px 20px;
     display: flex;
@@ -96,4 +110,8 @@ body {
     font-size: 11px;
     color: var(--text-muted);
     z-index: 1000;
+}
+
+.app-footer strong {
+    color: var(--sncf-navy);
 }

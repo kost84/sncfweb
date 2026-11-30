@@ -310,7 +310,7 @@ const TrainMap = {
                 const popupContent = `
                     <div>
                         <div class="popup-station-title">${this.escapeHtml(s.name)}</div>
-                        <div style="font-size:12px; color:#cbd5e1;">Gare SNCF &bull; UIC: ${this.escapeHtml(s.uic)}</div>
+                        <div class="popup-station-meta">Gare SNCF &bull; UIC: ${this.escapeHtml(s.uic)}</div>
                         <button class="popup-btn-link" type="button" onclick="window.App.selectStation('${this.escapeHtml(s.query_uic || s.uic)}', '${this.escapeHtml(safeJsName)}', ${s.lat}, ${s.lon})">
                             Voir les départs &amp; arrivées &rarr;
                         </button>
@@ -737,7 +737,7 @@ const TrainMap = {
         body.innerHTML = `
             <div class="train-card-hero">
                 <span class="train-badge-type ${t.product.toLowerCase()}">${t.product_label}</span>
-                <span class="${statusClass}" style="font-weight:700; font-size:14px;">${t.status_text}</span>
+                <span class="drawer-status ${statusClass}">${t.status_text}</span>
             </div>
 
             <!-- Bouton interactif de suivi caméra -->
@@ -750,7 +750,7 @@ const TrainMap = {
                 <div class="route-stop">
                     <span class="route-stop-dot"></span>
                     <div>
-                        <div style="font-size:11px; color:#94a3b8;">ORIGINE</div>
+                        <div class="route-stop-label">ORIGINE</div>
                         <div class="route-stop-name">${this.escapeHtml(t.origin_name || 'Gare Inconnue')}</div>
                     </div>
                 </div>
@@ -763,27 +763,27 @@ const TrainMap = {
                     <span id="drawerProgressVal">${percent}%</span>
                 </div>
 
-                <div class="route-stop" style="margin-top:12px;">
-                    <span class="route-stop-dot" style="border-color:#ef4444;"></span>
+                <div class="route-stop route-stop--dest">
+                    <span class="route-stop-dot route-stop-dot--dest"></span>
                     <div>
-                        <div style="font-size:11px; color:#94a3b8;">DESTINATION</div>
+                        <div class="route-stop-label">DESTINATION</div>
                         <div class="route-stop-name">${this.escapeHtml(t.dest_name || 'Gare Inconnue')}</div>
                     </div>
                 </div>
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:14px;">
-                <div style="background:#1c2742; padding:10px; border-radius:6px;">
-                    <div style="font-size:11px; color:#94a3b8;">VITESSE ESTIMÉE</div>
-                    <div id="drawerSpeedVal" style="font-size:16px; font-weight:700; font-family:monospace; color:#38bdf8;">~${t.estimated_speed_kmh} km/h</div>
+            <div class="drawer-metrics-grid">
+                <div class="drawer-metric-card">
+                    <div class="drawer-metric-label">VITESSE ESTIMÉE</div>
+                    <div id="drawerSpeedVal" class="drawer-metric-val">~${t.estimated_speed_kmh} km/h</div>
                 </div>
-                <div style="background:#1c2742; padding:10px; border-radius:6px;">
-                    <div style="font-size:11px; color:#94a3b8;">ORIENTATION</div>
-                    <div id="drawerBearingVal" style="font-size:16px; font-weight:700; font-family:monospace;">${t.bearing}&deg;</div>
+                <div class="drawer-metric-card">
+                    <div class="drawer-metric-label">ORIENTATION</div>
+                    <div id="drawerBearingVal" class="drawer-metric-val">${t.bearing}&deg;</div>
                 </div>
             </div>
 
-            <div style="margin-top:14px; padding:10px; background:rgba(0,136,206,0.1); border:1px solid rgba(0,136,206,0.25); border-radius:6px; font-size:12px; color:#94a3b8;">
+            <div class="drawer-note">
                 Position animée en temps réel selon les vitesses de ligne et points kilométriques SNCF.
             </div>
         `;

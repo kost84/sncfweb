@@ -3,11 +3,9 @@ name: CI Tests Go & E2E Playwright
 on:
   push:
     branches:
-      - V1.1
       - main
   pull_request:
     branches:
-      - V1.1
       - main
 
 jobs:

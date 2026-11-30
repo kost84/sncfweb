@@ -580,7 +580,7 @@ window.App = {
         if (input) input.removeAttribute('aria-activedescendant');
 
         if (stations.length === 0) {
-            dropdown.innerHTML = `<div style="padding:12px; font-size:12px; color:#cbd5e1; text-align:center;">Aucune gare trouvée</div>`;
+            dropdown.innerHTML = `<div class="autocomplete-empty">Aucune gare trouvée</div>`;
             dropdown.style.display = 'block';
             if (input) input.setAttribute('aria-expanded', 'true');
             return;

@@ -1,21 +1,45 @@
 /* ==========================================================================
-   VOIE WEB - Tableau d'Affichage de Gare (Téléaffichage Authentique)
+   VOIE WEB - Panneau d'Affichage de Gare (Codes CATI SNCF Gares & Connexions)
    ========================================================================== */
 
 #boardView {
-    padding: 24px;
+    --board-head: var(--board-dep-head);
+    --board-row: var(--board-dep-row);
+    --board-row-alt: var(--board-dep-row-alt);
+    --board-hover: var(--board-dep-hover);
+    --board-accent: var(--board-dep-accent);
+    padding: 20px 24px;
     overflow-y: auto;
-    background: #060b17;
+    background: var(--surface-page);
 }
 
-/* En-tête Hall de Gare */
+#boardView[data-mode="arrivals"] {
+    --board-head: var(--board-arr-head);
+    --board-row: var(--board-arr-row);
+    --board-row-alt: var(--board-arr-row-alt);
+    --board-hover: var(--board-arr-hover);
+    --board-accent: var(--board-arr-accent);
+}
+
+.station-hero,
+.board-tabs-wrapper,
+.board-table-container {
+    max-width: 1320px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* En-tête de Gare */
 .station-hero {
     display: flex;
     justify-content: space-between;
-    align-items: flex-end;
-    margin-bottom: 22px;
-    padding-bottom: 18px;
-    border-bottom: 1px solid var(--border-color);
+    align-items: center;
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-left: 6px solid var(--board-accent);
+    border-radius: 4px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
 }
 
 .station-meta {
@@ -26,21 +50,23 @@
 }
 
 .station-badge {
-    background: #131f36;
-    border: 1px solid var(--border-color);
-    color: var(--brand-coral);
-    font-weight: 800;
+    background: var(--sncf-navy);
+    border: none;
+    color: #ffffff;
+    font-weight: 700;
     font-size: 10px;
-    padding: 2px 7px;
-    border-radius: 3px;
-    letter-spacing: 0.6px;
+    padding: 3px 8px;
+    border-radius: 2px;
+    letter-spacing: 0.7px;
     text-transform: uppercase;
 }
 
 .station-uic {
-    font-family: var(--font-mono);
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     color: var(--text-muted);
+    font-weight: 500;
 }
 
 .station-title-row {
@@ -50,22 +76,22 @@
 }
 
 .station-title {
-    font-size: 26px;
+    font-size: 24px;
     font-weight: 800;
-    letter-spacing: 0.3px;
+    letter-spacing: 0.4px;
     text-transform: uppercase;
-    color: #ffffff;
+    color: var(--sncf-navy);
 }
 
 .fav-star-btn {
-    background: #121c32;
+    background: var(--surface-subtle);
     border: 1px solid var(--border-color);
-    color: var(--text-secondary);
+    color: var(--text-muted);
     font-size: 20px;
     line-height: 1;
     width: 34px;
     height: 34px;
-    border-radius: 6px;
+    border-radius: 4px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -74,14 +100,14 @@
 }
 
 .fav-star-btn:hover {
-    color: #fde68a;
-    border-color: var(--voie-amber-border);
+    color: #b45309;
+    border-color: #d97706;
 }
 
 .fav-star-btn.active {
-    background: rgba(245, 158, 11, 0.16);
-    border-color: var(--voie-amber);
-    color: #fbbf24;
+    background: #fffbeb;
+    border-color: #d97706;
+    color: #b45309;
 }
 
 .board-clock-wrapper {
@@ -93,86 +119,115 @@
     color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.6px;
-    margin-bottom: 2px;
+    font-weight: 600;
+    margin-bottom: 4px;
 }
 
 .board-clock {
-    font-size: 30px;
-    font-weight: 700;
-    font-family: var(--font-mono);
+    display: inline-block;
+    background: var(--board-head);
     color: #ffffff;
-    letter-spacing: 1.5px;
-    line-height: 1.1;
+    padding: 4px 12px;
+    border-radius: 3px;
+    font-size: 24px;
+    font-weight: 800;
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 1px;
+    line-height: 1.15;
 }
 
 .sync-status {
     font-size: 11px;
     color: var(--text-muted);
-    margin-top: 3px;
+    margin-top: 4px;
 }
 
-/* Onglets Départs / Arrivées */
+/* Onglets Départs (Bleu SNCF) / Arrivées (Vert SNCF) */
 .board-tabs-wrapper {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    margin-bottom: 14px;
+    align-items: flex-end;
+    margin-bottom: 0;
 }
 
 .board-tabs {
     display: flex;
-    gap: 6px;
+    gap: 4px;
 }
 
 .board-tab {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: #0f172a;
+    background: #ffffff;
     border: 1px solid var(--border-color);
-    color: var(--text-secondary);
-    padding: 8px 18px;
-    border-radius: 4px;
+    border-bottom: none;
+    padding: 10px 20px;
+    border-radius: 4px 4px 0 0;
     font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.4px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
     cursor: pointer;
     transition: var(--transition-fast);
 }
 
-.board-tab:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.05);
+#tabDepartures {
+    color: var(--board-dep-accent);
 }
 
-.board-tab.active {
-    background: var(--brand-blue);
+#tabDepartures:hover:not(.active) {
+    background: #edf4fc;
+}
+
+#tabDepartures.active {
+    background: var(--board-dep-head);
+    border-color: var(--board-dep-head);
     color: #ffffff;
-    border-color: var(--brand-blue);
-    box-shadow: none;
+}
+
+#tabArrivals {
+    color: var(--board-arr-accent);
+}
+
+#tabArrivals:hover:not(.active) {
+    background: #eaf5f0;
+}
+
+#tabArrivals.active {
+    background: var(--board-arr-head);
+    border-color: var(--board-arr-head);
+    color: #ffffff;
 }
 
 .tab-count {
-    background: rgba(0, 0, 0, 0.3);
-    color: #ffffff;
+    background: #e2e8f0;
+    color: var(--text-primary);
     padding: 1px 6px;
     border-radius: 3px;
     font-size: 11px;
-    font-family: var(--font-mono);
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+}
+
+.board-tab.active .tab-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
 }
 
 .board-refresh-info {
     font-size: 12px;
     color: var(--text-muted);
+    padding-bottom: 8px;
 }
 
-/* Table Téléaffichage de Gare */
+/* Table Téléaffichage CATI */
 .board-table-container {
-    background: #080e1d;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
+    background: var(--board-row);
+    border: 2px solid var(--board-head);
+    border-radius: 0 4px 4px 4px;
     overflow: hidden;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 2px 8px rgba(12, 27, 51, 0.14);
 }
 
 .sncf-board-table {
@@ -182,34 +237,39 @@
 }
 
 .sncf-board-table th {
-    background: #0e172a;
-    color: var(--text-muted);
+    background: var(--board-head);
+    color: rgba(255, 255, 255, 0.8);
     font-size: 11px;
     text-transform: uppercase;
     font-weight: 700;
-    letter-spacing: 0.6px;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border-color);
+    letter-spacing: 0.06em;
+    padding: 11px 16px;
+    border-bottom: 2px solid rgba(255, 255, 255, 0.16);
+}
+
+.sncf-board-table tbody tr {
+    background: var(--board-row);
+}
+
+.sncf-board-table tbody tr:nth-child(even) {
+    background: var(--board-row-alt);
+}
+
+.sncf-board-table tbody tr:hover {
+    background: var(--board-hover);
 }
 
 .sncf-board-table td {
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border-subtle);
+    padding: 13px 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    color: #ffffff;
     font-size: 14px;
     vertical-align: middle;
 }
 
-.sncf-board-table tbody tr:nth-child(even) {
-    background: rgba(255, 255, 255, 0.015);
-}
-
-.sncf-board-table tbody tr:hover {
-    background: rgba(255, 255, 255, 0.04);
-}
-
-/* Colonnes & Typographie */
+/* Colonnes & Typographie CATI */
 .col-time {
-    width: 130px;
+    width: 140px;
     white-space: nowrap;
 }
 
@@ -221,27 +281,33 @@
 }
 
 .time-scheduled {
-    font-family: var(--font-mono);
-    font-size: 15px;
-    font-weight: 700;
-    color: #ffffff;
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--sncf-yellow);
     white-space: nowrap;
 }
 
 .time-estimated {
-    font-family: var(--font-mono);
-    font-size: 13px;
-    color: var(--status-delayed);
-    font-weight: 600;
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    font-weight: 700;
+    background: #b45309;
+    color: #ffffff;
+    padding: 1px 6px;
+    border-radius: 2px;
     white-space: nowrap;
 }
 
 .col-train {
-    font-family: var(--font-mono);
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
     font-weight: 600;
-    color: #94a3b8;
-    width: 120px;
+    color: rgba(255, 255, 255, 0.8);
+    width: 130px;
     white-space: nowrap;
 }
 
@@ -249,64 +315,59 @@
     width: 115px;
 }
 
-/* Badges de types de trains sobres & authentiques */
+/* Cartouches commerciaux SNCF plats */
 .type-pill {
     display: inline-block;
-    padding: 2px 7px;
-    border-radius: 3px;
+    padding: 3px 7px;
+    border-radius: 2px;
     font-size: 10px;
     font-weight: 800;
     letter-spacing: 0.5px;
     text-transform: uppercase;
     white-space: nowrap;
+    border: none;
 }
 
 .type-pill.TGV {
-    background: #4c0519;
-    color: #fecdd3;
-    border: 1px solid #9f1239;
+    background: var(--sncf-carmine);
+    color: #ffffff;
 }
 
 .type-pill.TER {
-    background: #082f49;
-    color: #bae6fd;
-    border: 1px solid #0369a1;
+    background: var(--sncf-blue);
+    color: #ffffff;
 }
 
 .type-pill.INTERCITES {
-    background: #2e1065;
-    color: #e9d5ff;
-    border: 1px solid #6b21a8;
+    background: var(--sncf-purple);
+    color: #ffffff;
 }
 
 .type-pill.TRANSILIEN {
-    background: #022c22;
-    color: #a7f3d0;
-    border: 1px solid #047857;
+    background: #ffffff;
+    color: #002b5c;
 }
 
 .type-pill.OUIGO {
-    background: #0c4a6e;
-    color: #38bdf8;
-    border: 1px solid #0284c7;
+    background: var(--sncf-ouigo);
+    color: #ffffff;
+    box-shadow: inset 0 -2px 0 var(--sncf-ouigo-pink);
 }
 
 .type-pill.EUROSTAR {
-    background: #451a03;
-    color: #fde68a;
-    border: 1px solid #b45309;
+    background: var(--sncf-yellow);
+    color: #111827;
 }
 
 .type-pill.TRAIN {
-    background: #1e293b;
-    color: #94a3b8;
-    border: 1px solid #334155;
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
 }
 
 .col-dest {
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 700;
-    color: #f8fafc;
+    color: #ffffff;
     letter-spacing: 0.2px;
 }
 
@@ -315,84 +376,95 @@
     text-align: center;
 }
 
-/* Afficheur de Quai / Voie authentique (Cadre ambre sans effet néon) */
+/* Pavé de Voie / Quai authentique : carré blanc pur à chiffre noir */
 .track-box {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 32px;
-    height: 28px;
+    min-width: 34px;
+    height: 30px;
     padding: 0 8px;
-    background: #121c2e;
-    border: 1.5px solid var(--voie-amber-border);
-    color: var(--voie-amber);
+    background: #ffffff;
+    border: 2px solid #ffffff;
+    color: var(--sncf-navy);
     font-weight: 800;
-    font-family: var(--font-mono);
-    font-size: 13px;
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+    font-size: 15px;
     border-radius: 3px;
     white-space: nowrap;
 }
 
 .track-empty {
-    color: #475569;
-    font-family: var(--font-mono);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    height: 30px;
+    border: 1px dashed rgba(255, 255, 255, 0.35);
+    border-radius: 3px;
+    color: rgba(255, 255, 255, 0.55);
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
 }
 
 .col-status {
-    width: 160px;
+    width: 170px;
 }
 
-/* Statuts textuels avec puces élégantes (Fini les grosses pilules néon) */
+/* Statuts CATI sans puce néon */
 .status-badge {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     white-space: nowrap;
 }
 
-.status-badge::before {
-    content: '';
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    display: inline-block;
-    flex-shrink: 0;
-}
-
 .status-badge.on-time {
-    color: var(--status-ontime);
-}
-.status-badge.on-time::before {
-    background: var(--status-ontime);
+    color: rgba(255, 255, 255, 0.88);
 }
 
 .status-badge.delayed {
-    color: var(--status-delayed);
-}
-.status-badge.delayed::before {
-    background: var(--status-delayed);
+    background: var(--sncf-amber);
+    color: #111827;
+    padding: 3px 9px;
+    border-radius: 2px;
+    font-weight: 800;
+    font-size: 12px;
 }
 
 .status-badge.cancelled {
-    color: var(--status-cancelled);
-}
-.status-badge.cancelled::before {
-    background: var(--status-cancelled);
+    background: var(--sncf-red);
+    color: #ffffff;
+    padding: 3px 9px;
+    border-radius: 2px;
+    font-weight: 800;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
 }
 
 /* Ligne supprimée */
+.row-cancelled {
+    opacity: 0.72;
+}
+
 .row-cancelled .time-scheduled,
 .row-cancelled .col-dest {
-    color: #64748b;
+    color: rgba(255, 255, 255, 0.65);
     text-decoration: line-through;
 }
 
 .loading-cell {
     text-align: center;
     padding: 40px !important;
-    color: var(--text-muted);
+    color: rgba(255, 255, 255, 0.88);
     font-size: 14px;
+}
+
+.loading-cell.loading-error {
+    color: var(--sncf-yellow);
+    font-weight: 600;
 }

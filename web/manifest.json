@@ -8,7 +8,7 @@
   "display": "standalone",
   "orientation": "any",
   "background_color": "#070c18",
-  "theme_color": "#070c18",
+  "theme_color": "#0c1b33",
   "lang": "fr",
   "categories": ["transportation", "travel", "navigation"],
   "icons": [

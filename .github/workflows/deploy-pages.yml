@@ -3,7 +3,6 @@ name: Deploy VOIE WEB to GitHub Pages
 on:
   push:
     branches:
-      - V1.1
       - main
   schedule:
     - cron: '*/10 * * * *'
