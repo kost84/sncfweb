@@ -6,9 +6,11 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // StationManager gère l'annuaire de toutes les gares de France
@@ -63,7 +65,181 @@ func (sm *StationManager) GetStationByUIC(uic string) (Station, bool) {
 	return Station{}, false
 }
 
-// SearchStations recherche des gares par mot-clé (nom, ville, uic)
+// stripAccents supprime les accents et diacritiques pour une recherche tolérante
+func stripAccents(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		switch r {
+		case 'à', 'á', 'â', 'ã', 'ä', 'å', 'À', 'Á', 'Â', 'Ã', 'Ä', 'Å':
+			b.WriteByte('a')
+		case 'æ', 'Æ':
+			b.WriteString("ae")
+		case 'ç', 'Ç':
+			b.WriteByte('c')
+		case 'è', 'é', 'ê', 'ë', 'È', 'É', 'Ê', 'Ë':
+			b.WriteByte('e')
+		case 'ì', 'í', 'î', 'ï', 'Ì', 'Í', 'Î', 'Ï':
+			b.WriteByte('i')
+		case 'ñ', 'Ñ':
+			b.WriteByte('n')
+		case 'ò', 'ó', 'ô', 'õ', 'ö', 'ø', 'Ò', 'Ó', 'Ô', 'Õ', 'Ö', 'Ø':
+			b.WriteByte('o')
+		case 'œ', 'Œ':
+			b.WriteString("oe")
+		case 'ù', 'ú', 'û', 'ü', 'Ù', 'Ú', 'Û', 'Ü':
+			b.WriteByte('u')
+		case 'ý', 'ÿ', 'Ý', 'Ÿ':
+			b.WriteByte('y')
+		case 'ß':
+			b.WriteString("ss")
+		default:
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
+}
+
+// normalizeStr nettoie une chaîne pour une recherche insensible aux accents, tirets, apostrophes et variantes
+func normalizeStr(s string) string {
+	s = stripAccents(s)
+	s = strings.ReplaceAll(s, "-", " ")
+	s = strings.ReplaceAll(s, "'", " ")
+	s = strings.ReplaceAll(s, "’", " ")
+	s = strings.ReplaceAll(s, "gare de ", " ")
+	s = strings.ReplaceAll(s, "gare du ", " ")
+	s = strings.ReplaceAll(s, "gare d ", " ")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// secondaryStationWords regroupe les mots génériques secondaires souvent ajoutés ou omis dans les libellés de gares
+var secondaryStationWords = map[string]bool{
+	"ville":     true,
+	"centre":    true,
+	"gare":      true,
+	"sncf":      true,
+	"voyageurs": true,
+}
+
+type scoredStation struct {
+	station     Station
+	norm        string
+	tier        int // 0: exact/UIC, 1: préfixe, 2: mots complets, 3: sous-chaîne
+	segmentRank int
+}
+
+func stationSegmentRank(segment string) int {
+	switch strings.ToUpper(strings.TrimSpace(segment)) {
+	case "A":
+		return 0
+	case "B":
+		return 1
+	case "C":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func matchStationTier(norm, uic, qRaw, cleanQ string, tokens []string) (int, bool) {
+	if norm == cleanQ || uic == qRaw {
+		return 0, true
+	}
+	if strings.HasPrefix(norm, cleanQ) {
+		return 1, true
+	}
+
+	words := strings.Fields(norm)
+	wordSet := make(map[string]bool, len(words))
+	for _, w := range words {
+		wordSet[w] = true
+	}
+
+	allExactWords := true
+	allSubstrings := true
+	for _, tok := range tokens {
+		if !wordSet[tok] {
+			allExactWords = false
+		}
+		if !strings.Contains(norm, tok) {
+			allSubstrings = false
+			break
+		}
+	}
+
+	if allExactWords {
+		return 2, true
+	}
+	if allSubstrings {
+		return 3, true
+	}
+	return 0, false
+}
+
+func (sm *StationManager) searchNormalized(qRaw, cleanQ string, limit int) []Station {
+	tokens := strings.Fields(cleanQ)
+	if len(tokens) == 0 {
+		return nil
+	}
+
+	byNorm := make(map[string]scoredStation)
+	for _, s := range sm.byName {
+		norm := normalizeStr(s.Name)
+		if norm == "" {
+			continue
+		}
+		tier, ok := matchStationTier(norm, s.UIC, qRaw, cleanQ, tokens)
+		if !ok {
+			continue
+		}
+		candidate := scoredStation{
+			station:     s,
+			norm:        norm,
+			tier:        tier,
+			segmentRank: stationSegmentRank(s.Segment),
+		}
+		if prev, exists := byNorm[norm]; !exists || candidate.tier < prev.tier || (candidate.tier == prev.tier && candidate.segmentRank < prev.segmentRank) {
+			byNorm[norm] = candidate
+		}
+	}
+
+	if len(byNorm) == 0 {
+		return nil
+	}
+
+	candidates := make([]scoredStation, 0, len(byNorm))
+	for _, c := range byNorm {
+		candidates = append(candidates, c)
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].tier != candidates[j].tier {
+			return candidates[i].tier < candidates[j].tier
+		}
+		if candidates[i].segmentRank != candidates[j].segmentRank {
+			return candidates[i].segmentRank < candidates[j].segmentRank
+		}
+		if len(candidates[i].norm) != len(candidates[j].norm) {
+			return len(candidates[i].norm) < len(candidates[j].norm)
+		}
+		return candidates[i].norm < candidates[j].norm
+	})
+
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+
+	results := make([]Station, len(candidates))
+	for i, c := range candidates {
+		results[i] = c.station
+	}
+	return results
+}
+
+// SearchStations recherche des gares par mot-clé (nom, ville, uic) avec recherche par mots-clés tolérante
 func (sm *StationManager) SearchStations(query string, limit int) []Station {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
@@ -72,8 +248,8 @@ func (sm *StationManager) SearchStations(query string, limit int) []Station {
 		limit = 20
 	}
 
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	qRaw := strings.TrimSpace(query)
+	if qRaw == "" {
 		// Renvoyer les gares principales en premier
 		var top []Station
 		for _, s := range sm.byName {
@@ -87,40 +263,29 @@ func (sm *StationManager) SearchStations(query string, limit int) []Station {
 		return top
 	}
 
-	seenNames := make(map[string]bool)
-	var results []Station
-
-	// Priorité 1: commence par la requête
-	for _, s := range sm.byName {
-		lowerName := strings.ToLower(s.Name)
-		if strings.HasPrefix(lowerName, q) || s.UIC == q {
-			normName := strings.TrimSpace(lowerName)
-			if !seenNames[normName] {
-				seenNames[normName] = true
-				results = append(results, s)
-				if len(results) >= limit {
-					return results
-				}
-			}
-		}
+	cleanQ := normalizeStr(qRaw)
+	if cleanQ == "" {
+		return nil
 	}
 
-	// Priorité 2: contient la requête
-	for _, s := range sm.byName {
-		lowerName := strings.ToLower(s.Name)
-		if !strings.HasPrefix(lowerName, q) && strings.Contains(lowerName, q) {
-			normName := strings.TrimSpace(lowerName)
-			if !seenNames[normName] {
-				seenNames[normName] = true
-				results = append(results, s)
-				if len(results) >= limit {
-					return results
-				}
-			}
-		}
+	results := sm.searchNormalized(qRaw, cleanQ, limit)
+	if len(results) > 0 {
+		return results
 	}
 
-	return results
+	// Repli : ignorer les mots génériques secondaires (ex: "ville", "centre") si aucun résultat direct n'existe
+	tokens := strings.Fields(cleanQ)
+	filtered := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if !secondaryStationWords[tok] {
+			filtered = append(filtered, tok)
+		}
+	}
+	if len(filtered) > 0 && len(filtered) < len(tokens) {
+		return sm.searchNormalized(qRaw, strings.Join(filtered, " "), limit)
+	}
+
+	return nil
 }
 
 // GetAllStations retourne la liste des gares connues
@@ -146,7 +311,8 @@ func (sm *StationManager) loadDefaultStations() {
 		{UIC: "87271007", Name: "Paris - Gare du Nord", City: "Paris", Segment: "A", Lat: 48.8809, Lon: 2.3553},
 		{UIC: "87391003", Name: "Paris - Montparnasse", City: "Paris", Segment: "A", Lat: 48.8412, Lon: 2.3205},
 		{UIC: "87113001", Name: "Paris - Gare de l'Est", City: "Paris", Segment: "A", Lat: 48.8763, Lon: 2.3590},
-		{UIC: "87384003", Name: "Paris - Saint-Lazare", City: "Paris", Segment: "A", Lat: 48.8767, Lon: 2.3252},
+		{UIC: "87384008", Name: "Paris - Saint-Lazare", City: "Paris", Segment: "A", Lat: 48.8767, Lon: 2.3252, QueryUIC: "87384008,87384003"},
+		{UIC: "87384003", Name: "Paris - Saint-Lazare", City: "Paris", Segment: "A", Lat: 48.8767, Lon: 2.3252, QueryUIC: "87384008,87384003"},
 		{UIC: "87547000", Name: "Paris - Austerlitz", City: "Paris", Segment: "A", Lat: 48.8419, Lon: 2.3662},
 		{UIC: "87723197", Name: "Lyon Part-Dieu", City: "Lyon", Segment: "A", Lat: 45.7606, Lon: 4.8594},
 		{UIC: "87722025", Name: "Lyon Perrache", City: "Lyon", Segment: "A", Lat: 45.7485, Lon: 4.8258},
@@ -172,9 +338,11 @@ func (sm *StationManager) loadDefaultStations() {
 		{UIC: "87718007", Name: "Besançon Viotte", City: "Besançon", Segment: "A", Lat: 47.2472, Lon: 6.0219},
 		{UIC: "87784009", Name: "Perpignan", City: "Perpignan", Segment: "A", Lat: 42.6963, Lon: 2.8797},
 		{UIC: "87571000", Name: "Tours", City: "Tours", Segment: "A", Lat: 47.3898, Lon: 0.6936},
-		{UIC: "87571026", Name: "Saint-Pierre-des-Corps", City: "Tours", Segment: "A", Lat: 47.3855, Lon: 0.7238},
-		{UIC: "87411017", Name: "Le Mans", City: "Le Mans", Segment: "A", Lat: 47.9953, Lon: 0.1925},
-		{UIC: "87381504", Name: "Rouen Rive Droite", City: "Rouen", Segment: "A", Lat: 49.4491, Lon: 1.0939},
+		{UIC: "87571240", Name: "Saint-Pierre-des-Corps", City: "Tours", Segment: "A", Lat: 47.3855, Lon: 0.7238, QueryUIC: "87571240,87571026"},
+		{UIC: "87571026", Name: "Saint-Pierre-des-Corps", City: "Tours", Segment: "A", Lat: 47.3855, Lon: 0.7238, QueryUIC: "87571240,87571026"},
+		{UIC: "87396002", Name: "Le Mans", City: "Le Mans", Segment: "A", Lat: 47.9953, Lon: 0.1925},
+		{UIC: "87411017", Name: "Rouen Rive Droite", City: "Rouen", Segment: "A", Lat: 49.4491, Lon: 1.0939, QueryUIC: "87411017,87381504"},
+		{UIC: "87381504", Name: "Rouen Rive Droite", City: "Rouen", Segment: "A", Lat: 49.4491, Lon: 1.0939, QueryUIC: "87411017,87381504"},
 		{UIC: "87444000", Name: "Caen", City: "Caen", Segment: "A", Lat: 49.1764, Lon: -0.3475},
 		{UIC: "87484006", Name: "Angers Saint-Laud", City: "Angers", Segment: "A", Lat: 47.4647, Lon: -0.5567},
 		{UIC: "87682005", Name: "Melun", City: "Melun", Segment: "B", Lat: 48.5273, Lon: 2.6558},
@@ -198,6 +366,12 @@ func (sm *StationManager) rebuildList() {
 	for _, s := range sm.stations {
 		list = append(list, s)
 	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Name != list[j].Name {
+			return list[i].Name < list[j].Name
+		}
+		return list[i].UIC < list[j].UIC
+	})
 	sm.byName = list
 }
 
@@ -281,6 +455,11 @@ func (sm *StationManager) fetchSNCFStationsAsync() {
 					Lon:      item.PositionGeographique.Lon,
 					QueryUIC: combinedUIC,
 					AllUICs:  validSubs,
+				}
+				if existing, exists := sm.stations[cleanSub]; exists && existing.QueryUIC != "" {
+					if !strings.Contains(station.QueryUIC, existing.QueryUIC) {
+						station.QueryUIC = existing.QueryUIC + "," + station.QueryUIC
+					}
 				}
 				sm.stations[cleanSub] = station
 				totalLoaded++

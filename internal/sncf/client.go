@@ -4,16 +4,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	defaultBaseURL     = "https://api.trainnomade.fr"
+	stationCacheTTL    = 45 * time.Second
+	maxFetchAttempts   = 4
+	retryBaseBackoffMs = 600
+	retryJitterMaxMs   = 300
+)
+
+type cachedTimetable struct {
+	data      *StationTimetable
+	timestamp time.Time
+}
 
 // APIClient gère les appels vers les API temps réel SNCF / GTFS-RT
 type APIClient struct {
 	httpClient *http.Client
 	sm         *StationManager
+	cacheMu    sync.RWMutex
+	cache      map[string]cachedTimetable
+	baseURL    string
+	sleepFunc  func(time.Duration)
 }
 
 // NewAPIClient instancie le client de données SNCF
@@ -21,7 +40,51 @@ func NewAPIClient() *APIClient {
 	return &APIClient{
 		httpClient: &http.Client{Timeout: 12 * time.Second},
 		sm:         GetStationManager(),
+		cache:      make(map[string]cachedTimetable),
+		baseURL:    defaultBaseURL,
 	}
+}
+
+func (c *APIClient) getBaseURL() string {
+	if c.baseURL != "" {
+		return strings.TrimRight(c.baseURL, "/")
+	}
+	return defaultBaseURL
+}
+
+func (c *APIClient) sleep(d time.Duration) {
+	if c.sleepFunc != nil {
+		c.sleepFunc(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// doGetWithRetry exécute une requête GET avec relance sur HTTP 429 (jusqu'à 4 tentatives, backoff progressif + jitter)
+func (c *APIClient) doGetWithRetry(url string) (*http.Response, error) {
+	var resp *http.Response
+	var err error
+
+	for attempt := 0; attempt < maxFetchAttempts; attempt++ {
+		resp, err = c.httpClient.Get(url)
+		if err == nil {
+			if resp.StatusCode == http.StatusTooManyRequests && attempt < maxFetchAttempts-1 {
+				resp.Body.Close()
+				backoff := time.Duration(retryBaseBackoffMs*(attempt+1)) * time.Millisecond
+				jitter := time.Duration(rand.IntN(retryJitterMaxMs)) * time.Millisecond
+				c.sleep(backoff + jitter)
+				continue
+			}
+			return resp, nil
+		}
+
+		if attempt < maxFetchAttempts-1 {
+			jitter := time.Duration(rand.IntN(150)) * time.Millisecond
+			c.sleep(250*time.Millisecond + jitter)
+		}
+	}
+
+	return nil, err
 }
 
 // FormatSecondsToHHMM convertit un nombre de secondes depuis minuit en chaîne HH:MM
@@ -74,19 +137,37 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		queryCode = station.QueryUIC
 	}
 
-	url := fmt.Sprintf("https://api.trainnomade.fr/gare/%s.json", queryCode)
-	resp, err := c.httpClient.Get(url)
+	// 1. Vérification du cache mémoire (TTL 45s)
+	c.cacheMu.RLock()
+	entry, exists := c.cache[queryCode]
+	c.cacheMu.RUnlock()
+	if exists && time.Since(entry.timestamp) < stationCacheTTL {
+		return entry.data, nil
+	}
+
+	// 2. Requête avec retry progressif sur HTTP 429
+	url := fmt.Sprintf("%s/gare/%s.json", c.getBaseURL(), queryCode)
+	resp, err := c.doGetWithRetry(url)
 	if err != nil {
+		if exists {
+			return entry.data, nil
+		}
 		return nil, fmt.Errorf("erreur lors de la requête api.trainnomade.fr: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if exists {
+			return entry.data, nil
+		}
 		return nil, fmt.Errorf("l'API SNCF a répondu avec le statut HTTP %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if exists {
+			return entry.data, nil
+		}
 		return nil, fmt.Errorf("erreur de lecture du flux: %w", err)
 	}
 
@@ -110,6 +191,9 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 	}
 
 	if err := json.Unmarshal(body, &rawData); err != nil {
+		if exists {
+			return entry.data, nil
+		}
 		return nil, fmt.Errorf("erreur de décodage des passages: %w", err)
 	}
 
@@ -231,6 +315,14 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		return timetable.Arrivals[i].RawTimestamp < timetable.Arrivals[j].RawTimestamp
 	})
 
+	// Sauvegarde en cache
+	c.cacheMu.Lock()
+	c.cache[queryCode] = cachedTimetable{
+		data:      timetable,
+		timestamp: time.Now(),
+	}
+	c.cacheMu.Unlock()
+
 	return timetable, nil
 }
 
@@ -258,8 +350,8 @@ type RawSNCFGlobalFeed struct {
 
 // FetchGlobalTrainsFeed télécharge le flux complet des trains en direct en France
 func (c *APIClient) FetchGlobalTrainsFeed() (*RawSNCFGlobalFeed, error) {
-	url := "https://api.trainnomade.fr/sncf.json"
-	resp, err := c.httpClient.Get(url)
+	url := fmt.Sprintf("%s/sncf.json", c.getBaseURL())
+	resp, err := c.doGetWithRetry(url)
 	if err != nil {
 		return nil, fmt.Errorf("erreur requête sncf.json: %w", err)
 	}
