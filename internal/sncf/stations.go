@@ -87,14 +87,20 @@ func (sm *StationManager) SearchStations(query string, limit int) []Station {
 		return top
 	}
 
+	seenNames := make(map[string]bool)
 	var results []Station
+
 	// Priorité 1: commence par la requête
 	for _, s := range sm.byName {
 		lowerName := strings.ToLower(s.Name)
 		if strings.HasPrefix(lowerName, q) || s.UIC == q {
-			results = append(results, s)
-			if len(results) >= limit {
-				return results
+			normName := strings.TrimSpace(lowerName)
+			if !seenNames[normName] {
+				seenNames[normName] = true
+				results = append(results, s)
+				if len(results) >= limit {
+					return results
+				}
 			}
 		}
 	}
@@ -103,9 +109,13 @@ func (sm *StationManager) SearchStations(query string, limit int) []Station {
 	for _, s := range sm.byName {
 		lowerName := strings.ToLower(s.Name)
 		if !strings.HasPrefix(lowerName, q) && strings.Contains(lowerName, q) {
-			results = append(results, s)
-			if len(results) >= limit {
-				return results
+			normName := strings.TrimSpace(lowerName)
+			if !seenNames[normName] {
+				seenNames[normName] = true
+				results = append(results, s)
+				if len(results) >= limit {
+					return results
+				}
 			}
 		}
 	}
@@ -170,6 +180,9 @@ func (sm *StationManager) loadDefaultStations() {
 		{UIC: "87682005", Name: "Melun", City: "Melun", Segment: "B", Lat: 48.5273, Lon: 2.6558},
 		{UIC: "87682302", Name: "Montereau", City: "Montereau", Segment: "B", Lat: 48.3842, Lon: 2.9567},
 		{UIC: "87684001", Name: "Montargis", City: "Montargis", Segment: "B", Lat: 47.9961, Lon: 2.7423},
+		{UIC: "87765008", Name: "Avignon Centre", City: "Avignon", Segment: "A", Lat: 43.9419, Lon: 4.805281},
+		{UIC: "87318964", Name: "Avignon TGV", City: "Avignon", Segment: "A", Lat: 43.921586, Lon: 4.786079, QueryUIC: "87318964,87981902"},
+		{UIC: "87981902", Name: "Avignon TGV", City: "Avignon", Segment: "A", Lat: 43.921586, Lon: 4.786079, QueryUIC: "87318964,87981902"},
 		{UIC: "87754994", Name: "Marne-la-Vallée - Chessy", City: "Chessy", Segment: "A", Lat: 48.8700, Lon: 2.7828},
 		{UIC: "87001479", Name: "Aéroport Charles-de-Gaulle 2 TGV", City: "Tremblay-en-France", Segment: "A", Lat: 49.0042, Lon: 2.5714},
 	}
@@ -247,17 +260,27 @@ func (sm *StationManager) fetchSNCFStationsAsync() {
 			}
 			// Plusieurs codes UIC peuvent être séparés par des points-virgules
 			subUICs := strings.Split(uic, ";")
+			var validSubs []string
 			for _, sub := range subUICs {
 				cleanSub := strings.TrimSpace(sub)
-				if cleanSub == "" {
-					continue
+				if cleanSub != "" {
+					validSubs = append(validSubs, cleanSub)
 				}
+			}
+			if len(validSubs) == 0 {
+				continue
+			}
+
+			combinedUIC := strings.Join(validSubs, ",")
+			for _, cleanSub := range validSubs {
 				station := Station{
-					UIC:     cleanSub,
-					Name:    item.Nom,
-					Segment: item.SegmentDRG,
-					Lat:     item.PositionGeographique.Lat,
-					Lon:     item.PositionGeographique.Lon,
+					UIC:      cleanSub,
+					Name:     item.Nom,
+					Segment:  item.SegmentDRG,
+					Lat:      item.PositionGeographique.Lat,
+					Lon:      item.PositionGeographique.Lon,
+					QueryUIC: combinedUIC,
+					AllUICs:  validSubs,
 				}
 				sm.stations[cleanSub] = station
 				totalLoaded++

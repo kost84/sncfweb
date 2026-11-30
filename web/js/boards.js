@@ -80,7 +80,9 @@ const Boards = {
             const data = await resp.json();
             this.timetableData = data;
 
-            if (data.station && data.station.name) {
+            if (this.currentStationName && !this.currentStationName.startsWith('Gare SNCF (')) {
+                document.getElementById('boardStationName').textContent = this.currentStationName;
+            } else if (data.station && data.station.name && !data.station.name.startsWith('Gare SNCF (')) {
                 this.currentStationName = data.station.name;
                 document.getElementById('boardStationName').textContent = data.station.name;
             }

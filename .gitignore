@@ -9,8 +9,10 @@ sncfweb
 # Output of the go coverage tool
 *.out
 
-# Logs
+# Logs & Rapports internes ignorés
 *.log
+RAPPORT_PROBLEMES.md
+*PROBLEMES*.md
 
 # OS & IDE
 .DS_Store

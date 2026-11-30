@@ -1,0 +1,257 @@
+/* ==========================================================================
+   SNCFWeb - Carte ferroviaire, Légende & Tiroir de train
+   ========================================================================== */
+
+.leaflet-map {
+    height: 100%;
+    width: 100%;
+    background: #090d16;
+}
+
+.map-legend {
+    position: absolute;
+    bottom: 24px;
+    left: 20px;
+    background: rgba(19, 27, 46, 0.92);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border-color);
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-size: 12px;
+    z-index: 1000;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    pointer-events: auto;
+}
+
+.legend-header {
+    font-weight: 700;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+    letter-spacing: 0.5px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    color: var(--text-secondary);
+}
+
+.badge-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.badge-dot.on-time { background: var(--green-ontime); box-shadow: 0 0 6px var(--green-ontime); }
+.badge-dot.delayed-low { background: var(--orange-delayed); }
+.badge-dot.delayed-high { background: var(--red-cancelled); box-shadow: 0 0 6px var(--red-cancelled); }
+.badge-dot.cancelled { background: #64748b; }
+
+.rail-line-sample {
+    width: 16px;
+    height: 3px;
+    background: #e2e8f0;
+    border-radius: 2px;
+}
+
+/* Tiroir latéral de détail du train sélectionné */
+.train-drawer {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    width: 360px;
+    max-height: calc(100% - 32px);
+    background: rgba(19, 27, 46, 0.95);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    z-index: 1000;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+    display: none;
+    flex-direction: column;
+    animation: slideIn 0.25s ease-out;
+}
+
+@keyframes slideIn {
+    from { transform: translateX(50px); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+}
+
+.drawer-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.drawer-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.close-drawer-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 22px;
+    cursor: pointer;
+}
+
+.close-drawer-btn:hover {
+    color: #fff;
+}
+
+.drawer-body {
+    padding: 18px;
+    overflow-y: auto;
+}
+
+.train-card-hero {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+}
+
+.train-badge-type {
+    background: var(--sncf-blue);
+    color: #fff;
+    font-weight: 800;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.train-badge-type.tgv { background: #b91c1c; }
+.train-badge-type.ter { background: #0284c7; }
+.train-badge-type.intercites { background: #7c3aed; }
+
+.train-route-display {
+    background: var(--bg-card);
+    padding: 14px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+}
+
+.route-stop {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.route-stop:last-child {
+    margin-bottom: 0;
+}
+
+.route-stop-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid #38bdf8;
+    background: var(--bg-dark);
+}
+
+.route-stop-name {
+    font-weight: 600;
+    font-size: 14px;
+}
+
+.progress-track {
+    height: 6px;
+    background: #334155;
+    border-radius: 3px;
+    overflow: hidden;
+    margin: 12px 0 6px 0;
+}
+
+.progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #38bdf8, var(--green-ontime));
+    border-radius: 3px;
+    transition: width 0.5s ease;
+}
+
+.progress-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Marqueurs Trains sur la Carte & Popups
+   ========================================================================== */
+
+.custom-train-icon {
+    background: transparent !important;
+    border: none !important;
+}
+
+.train-pin-wrapper {
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.25s ease-out;
+}
+
+.train-pin {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #ffffff;
+    cursor: pointer;
+    transition: transform 0.15s ease;
+}
+
+.train-pin:hover {
+    transform: scale(1.35);
+}
+
+.leaflet-popup-content-wrapper {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.leaflet-popup-tip {
+    background: var(--bg-panel) !important;
+}
+
+.popup-station-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 6px;
+    color: #ffffff;
+}
+
+.popup-btn-link {
+    display: inline-block;
+    margin-top: 8px;
+    background: var(--sncf-blue);
+    color: #ffffff !important;
+    padding: 6px 12px;
+    border-radius: 4px;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.popup-btn-link:hover {
+    background: #0284c7;
+}

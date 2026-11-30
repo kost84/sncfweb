@@ -4,13 +4,15 @@ import "time"
 
 // Station représente une gare ferroviaire française
 type Station struct {
-	UIC       string  `json:"uic"`
-	Name      string  `json:"name"`
-	City      string  `json:"city"`
-	Segment   string  `json:"segment"` // A: Grande gare, B: Moyenne, C: Locale
-	Lat       float64 `json:"lat"`
-	Lon       float64 `json:"lon"`
-	Departement string `json:"departement,omitempty"`
+	UIC         string   `json:"uic"`
+	Name        string   `json:"name"`
+	City        string   `json:"city"`
+	Segment     string   `json:"segment"` // A: Grande gare, B: Moyenne, C: Locale
+	Lat         float64  `json:"lat"`
+	Lon         float64  `json:"lon"`
+	Departement string   `json:"departement,omitempty"`
+	QueryUIC    string   `json:"query_uic,omitempty"` // Pour les gares multi-UICs (ex: 87318964,87981902)
+	AllUICs     []string `json:"all_uics,omitempty"`
 }
 
 // TrainPassage représente un passage de train dans une gare (départ ou arrivée)

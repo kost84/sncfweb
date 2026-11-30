@@ -1,0 +1,76 @@
+/* ==========================================================================
+   SNCFWeb - Variables & Thème Global
+   ========================================================================== */
+
+:root {
+    --bg-dark: #0a0f1d;
+    --bg-panel: #131b2e;
+    --bg-card: #1c2742;
+    --bg-hover: #263559;
+    --border-color: #2b395b;
+    
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    
+    --sncf-red: #d11242;
+    --sncf-red-glow: rgba(209, 18, 66, 0.35);
+    --sncf-blue: #0088ce;
+    --rail-yellow: #f59e0b;
+    --green-ontime: #10b981;
+    --orange-delayed: #f97316;
+    --red-cancelled: #ef4444;
+    
+    --font-main: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: 'Fira Code', monospace;
+    --transition-fast: 0.2s ease;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: var(--font-main);
+    background-color: var(--bg-dark);
+    color: var(--text-primary);
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+}
+
+.app-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+}
+
+.main-content {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+}
+
+.view-panel {
+    display: none;
+    height: 100%;
+    width: 100%;
+}
+
+.view-panel.active {
+    display: block;
+}
+
+.app-footer {
+    background: #0a0e19;
+    border-top: 1px solid var(--border-color);
+    padding: 8px 20px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+    z-index: 1000;
+}

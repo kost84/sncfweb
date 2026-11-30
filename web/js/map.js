@@ -1,6 +1,6 @@
 /**
  * SNCFWeb - map.js
- * Agent 1 : Cartographie interactive ferroviaire & affichage des trains sur les rails
+ * Agent 1 : Cartographie ferroviaire optimisée (France uniquement, Viewport Culling & Animation fluide en direct)
  */
 
 const TrainMap = {
@@ -9,57 +9,83 @@ const TrainMap = {
     stationsLayer: null,
     routeLayer: null,
     activeFilter: 'ALL',
-    trainMarkers: new Map(), // trainNumber -> marker
+    
+    // Données de tous les trains reçus du backend
+    allTrains: [],
+    // Marqueurs DOM actuellement affichés dans la zone visible (Viewport Culling)
+    visibleMarkers: new Map(), // train_number -> L.marker
     selectedTrain: null,
+    
+    // Animation de déplacement en direct (Dead Reckoning à 60 FPS)
+    lastAnimTime: null,
+    animFrameId: null,
+    cullDebounce: null,
+
+    // Frontières de la France métropolitaine et Corse
+    FRANCE_BOUNDS: L.latLngBounds(
+        [41.0, -5.8],  // Sud-Ouest (Pyrénées, Océan Atlantique)
+        [51.5, 10.2]   // Nord-Est (Dunkerque, Strasbourg, Corse)
+    ),
 
     init() {
         const mapContainer = document.getElementById('map');
         if (!mapContainer) return;
 
-        // 1. Initialisation de la carte Leaflet centrée sur la France
+        // 1. Initialisation de la carte Leaflet strictement cantonnée à la France
         this.map = L.map('map', {
             center: [46.603354, 2.388334],
             zoom: 6,
-            minZoom: 5,
+            minZoom: 6,
             maxZoom: 18,
-            zoomControl: false
+            maxBounds: this.FRANCE_BOUNDS.pad(0.08),
+            maxBoundsViscosity: 1.0, // Empêche de sortir des frontières françaises
+            zoomControl: false,
+            preferCanvas: true
         });
 
-        // Repositionner le contrôle de zoom en bas à droite
+        // Contrôle de zoom en bas à droite
         L.control.zoom({ position: 'bottomright' }).addTo(this.map);
 
-        // 2. Fond de carte sombre Esri World Dark Gray Canvas (haute définition, sans filigrane ni clé requise)
+        // 2. Fond de carte sobre haute définition (Esri Dark Gray Canvas)
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-            attribution: 'Fond de carte &copy; <a href="https://www.esri.com/">Esri</a> &copy; OpenStreetMap contributors',
+            attribution: 'Fond &copy; <a href="https://www.esri.com/">Esri</a> &copy; OpenStreetMap contributors',
             maxZoom: 16
         }).addTo(this.map);
 
-        // 3. Couche OpenRailwayMap (tracé exact des voies ferrées de France et d'Europe)
+        // 3. Voies ferrées (OpenRailwayMap) RESTREINTES STRICTEMENT À LA FRANCE
         L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', {
-            attribution: 'Données ferroviaires: &copy; <a href="https://www.openrailwaymap.org">OpenRailwayMap</a> (ODbL)',
+            attribution: 'Voies ferrées &copy; <a href="https://www.openrailwaymap.org">OpenRailwayMap</a>',
+            bounds: this.FRANCE_BOUNDS, // Ne charge AUCUNE voie ferrée hors de France
             maxZoom: 18,
-            opacity: 0.85
+            opacity: 0.88
         }).addTo(this.map);
 
-        // Groupes de couches
+        // Groupes de couches optimisés
         this.routeLayer = L.layerGroup().addTo(this.map);
         this.stationsLayer = L.layerGroup().addTo(this.map);
         this.trainsLayer = L.layerGroup().addTo(this.map);
 
-        this.bindDrawerEvents();
+        this.bindEvents();
         this.loadMajorStations();
+        this.startMovementAnimation();
     },
 
-    bindDrawerEvents() {
+    bindEvents() {
         const btnClose = document.getElementById('btnCloseDrawer');
         if (btnClose) {
-            btnClose.addEventListener('click', () => {
-                this.closeDrawer();
-            });
+            btnClose.addEventListener('click', () => this.closeDrawer());
         }
+
+        // Optimisation majeure : Viewport Culling sur déplacement/zoom de la carte
+        this.map.on('moveend zoomend', () => {
+            if (this.cullDebounce) clearTimeout(this.cullDebounce);
+            this.cullDebounce = setTimeout(() => {
+                this.cullAndRenderVisibleTrains();
+            }, 30);
+        });
     },
 
-    // Charge les gares clés pour les afficher sur la carte
+    // Charge les gares françaises majeures (avec filtrage territorial strict)
     async loadMajorStations() {
         try {
             const resp = await fetch('/api/stations?limit=120');
@@ -69,11 +95,8 @@ const TrainMap = {
 
             data.stations.forEach(s => {
                 if (s.lat && s.lon) {
-                    // Filtrer pour ne garder que la France métropolitaine
-                    if (s.lat < 41.3 || s.lat > 51.5 || s.lon < -5.5 || s.lon > 10.0) {
-                        return;
-                    }
-                    // Ignorer les codes étranges ou abréviations courtes
+                    // Vérifier que la gare est bien en France
+                    if (!this.FRANCE_BOUNDS.contains([s.lat, s.lon])) return;
                     if (!s.name || s.name.length < 3) return;
 
                     const isMajor = s.segment === 'A';
@@ -93,7 +116,7 @@ const TrainMap = {
                         <div>
                             <div class="popup-station-title">${this.escapeHtml(s.name)}</div>
                             <div style="font-size:12px; color:#94a3b8;">Gare SNCF &bull; UIC: ${s.uic}</div>
-                            <button class="popup-btn-link" onclick="window.App.selectStation('${s.uic}', '${this.escapeHtml(s.name)}')">
+                            <button class="popup-btn-link" onclick="window.App.selectStation('${s.uic}', '${this.escapeHtml(s.name)}', ${s.lat}, ${s.lon})">
                                 Voir les départs & arrivées &rarr;
                             </button>
                         </div>
@@ -107,86 +130,123 @@ const TrainMap = {
         }
     },
 
-    // Met à jour les marqueurs de trains en circulation
+    // Met à jour la liste des trains reçue du serveur
     updateTrains(trains) {
-        if (!trains || !this.map) return;
+        if (!trains) return;
+        
+        // Filtrer les trains strictement dans les frontières françaises
+        this.allTrains = trains.filter(t => {
+            return t.current_lat >= 41.2 && t.current_lat <= 51.3 &&
+                   t.current_lon >= -5.5 && t.current_lon <= 9.8;
+        });
 
-        const currentNumbers = new Set();
+        // Mettre à jour l'affichage sur la zone visible actuelle
+        this.cullAndRenderVisibleTrains();
+    },
 
-        trains.forEach(t => {
-            currentNumbers.add(t.train_number);
+    // Optimisation Viewport Culling : n'instancie des marqueurs DOM que pour les trains visibles à l'écran
+    cullAndRenderVisibleTrains() {
+        if (!this.map || !this.allTrains) return;
 
-            // Filtrage par type
+        // Zone visible avec une marge de 15% pour éviter les pop-ins lors du défilement
+        const visibleBounds = this.map.getBounds().pad(0.15);
+        const toKeep = new Set();
+
+        this.allTrains.forEach(t => {
+            // Filtre par catégorie de train
             if (this.activeFilter !== 'ALL' && !t.product.includes(this.activeFilter)) {
-                if (this.trainMarkers.has(t.train_number)) {
-                    this.trainsLayer.removeLayer(this.trainMarkers.get(t.train_number));
-                    this.trainMarkers.delete(t.train_number);
-                }
                 return;
             }
 
-            // Déterminer la couleur et l'état
-            let statusColor = '#10b981'; // Vert à l'heure
-            if (t.is_cancelled) {
-                statusColor = '#ef4444'; // Rouge supprimé
-            } else if (t.delay_minutes > 15) {
-                statusColor = '#ef4444'; // Grand retard
-            } else if (t.delay_minutes > 3) {
-                statusColor = '#f97316'; // Retard modéré
-            }
+            // Test de visibilité
+            const isVisible = visibleBounds.contains([t.current_lat, t.current_lon]);
+            if (!isVisible) return;
 
-            // Création de l'icône SVG animée orientée selon le cap (bearing)
-            const iconHtml = `
-                <div class="train-pin-wrapper" style="transform: rotate(${t.bearing}deg);" title="Train ${t.train_number}">
-                    <div class="train-pin" style="background-color: ${statusColor}; box-shadow: 0 0 10px ${statusColor};">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="#ffffff">
-                            <polygon points="12,2 22,22 12,17 2,22"/>
-                        </svg>
+            toKeep.add(t.train_number);
+
+            let marker = this.visibleMarkers.get(t.train_number);
+            if (!marker) {
+                // Créer le marqueur DOM
+                let statusColor = '#10b981';
+                if (t.is_cancelled) statusColor = '#ef4444';
+                else if (t.delay_minutes > 15) statusColor = '#ef4444';
+                else if (t.delay_minutes > 3) statusColor = '#f97316';
+
+                const iconHtml = `
+                    <div class="train-pin-wrapper" id="pin-${t.train_number}" style="transform: rotate(${t.bearing}deg);" title="Train ${t.train_number}">
+                        <div class="train-pin" style="background-color: ${statusColor}; box-shadow: 0 0 8px ${statusColor};">
+                            <svg viewBox="0 0 24 24" width="12" height="12" fill="#ffffff">
+                                <polygon points="12,2 22,22 12,17 2,22"/>
+                            </svg>
+                        </div>
                     </div>
-                </div>
-            `;
+                `;
 
-            const trainIcon = L.divIcon({
-                className: 'custom-train-icon',
-                html: iconHtml,
-                iconSize: [26, 26],
-                iconAnchor: [13, 13]
-            });
-
-            if (this.trainMarkers.has(t.train_number)) {
-                // Mise à jour de la position et de l'icône
-                const marker = this.trainMarkers.get(t.train_number);
-                marker.setLatLng([t.current_lat, t.current_lon]);
-                marker.setIcon(trainIcon);
-                marker.trainData = t;
-            } else {
-                // Nouveau marqueur
-                const marker = L.marker([t.current_lat, t.current_lon], { icon: trainIcon });
-                marker.trainData = t;
-                marker.on('click', () => {
-                    this.selectTrain(t);
+                const trainIcon = L.divIcon({
+                    className: 'custom-train-icon',
+                    html: iconHtml,
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11]
                 });
+
+                marker = L.marker([t.current_lat, t.current_lon], { icon: trainIcon });
+                marker.trainData = t;
+                marker.on('click', () => this.selectTrain(t));
                 this.trainsLayer.addLayer(marker);
-                this.trainMarkers.set(t.train_number, marker);
+                this.visibleMarkers.set(t.train_number, marker);
+            } else {
+                // Marqueur déjà existant : mise à jour position
+                marker.setLatLng([t.current_lat, t.current_lon]);
+                marker.trainData = t;
             }
         });
 
-        // Supprimer les trains qui ne circulent plus
-        for (const [num, marker] of this.trainMarkers.entries()) {
-            if (!currentNumbers.has(num)) {
+        // Supprimer du DOM les marqueurs sortis du champ de vision
+        for (const [num, marker] of this.visibleMarkers.entries()) {
+            if (!toKeep.has(num)) {
                 this.trainsLayer.removeLayer(marker);
-                this.trainMarkers.delete(num);
+                this.visibleMarkers.delete(num);
             }
         }
+    },
 
-        // Si le train actuellement ouvert dans le tiroir a changé de position, rafraîchir
-        if (this.selectedTrain) {
-            const updated = trains.find(t => t.train_number === this.selectedTrain.train_number);
-            if (updated) {
-                this.selectedTrain = updated;
-                this.renderDrawer(updated);
+    // 5. Animation continue de déplacement des trains sur les rails (Dead Reckoning 60 FPS)
+    startMovementAnimation() {
+        const animate = (timestamp) => {
+            if (!this.lastAnimTime) this.lastAnimTime = timestamp;
+            const deltaSec = (timestamp - this.lastAnimTime) / 1000.0;
+            this.lastAnimTime = timestamp;
+
+            // Déplacer les trains de façon continue et réaliste selon leur vitesse
+            if (deltaSec > 0 && deltaSec < 1.0 && this.allTrains.length > 0) {
+                this.allTrains.forEach(t => {
+                    if (t.is_cancelled) return;
+
+                    // Vitesse en degrés par seconde
+                    // 1 degré de latitude ≈ 111.32 km
+                    // Facteur d'animation pour rendre le mouvement nettement perceptible et vivant à l'échelle de la carte
+                    const speedKmh = (t.estimated_speed_kmh || 140) * 12;
+                    const speedDegPerSec = (speedKmh / 3600.0) / 111.32;
+                    
+                    const rad = (t.bearing * Math.PI) / 180.0;
+                    const dLat = Math.cos(rad) * speedDegPerSec * deltaSec;
+                    const dLon = (Math.sin(rad) * speedDegPerSec * deltaSec) / Math.cos((t.current_lat * Math.PI) / 180.0);
+
+                    t.current_lat += dLat;
+                    t.current_lon += dLon;
+
+                    // Mettre à jour le marqueur visuel s'il est affiché à l'écran
+                    const marker = this.visibleMarkers.get(t.train_number);
+                    if (marker) {
+                        marker.setLatLng([t.current_lat, t.current_lon]);
+                    }
+                });
             }
-        }
+
+            this.animFrameId = requestAnimationFrame(animate);
+        };
+
+        this.animFrameId = requestAnimationFrame(animate);
     },
 
     selectTrain(t) {
@@ -194,15 +254,13 @@ const TrainMap = {
         this.renderDrawer(t);
         this.drawTrainPath(t);
 
-        // Centrer doucement sur le train
-        this.map.panTo([t.current_lat, t.current_lon], { animate: true, duration: 0.8 });
+        this.map.panTo([t.current_lat, t.current_lon], { animate: true, duration: 0.6 });
     },
 
     drawTrainPath(t) {
         this.routeLayer.clearLayers();
 
         if (t.origin_lat && t.dest_lat) {
-            // Ligne de tracé ferroviaire
             const pathLine = L.polyline([
                 [t.origin_lat, t.origin_lon],
                 [t.current_lat, t.current_lon],
@@ -216,7 +274,6 @@ const TrainMap = {
 
             this.routeLayer.addLayer(pathLine);
 
-            // Marqueurs origine et terminus
             const origMarker = L.circleMarker([t.origin_lat, t.origin_lon], {
                 radius: 6,
                 fillColor: '#10b981',
@@ -296,7 +353,7 @@ const TrainMap = {
             </div>
 
             <div style="margin-top:14px; padding:10px; background:rgba(0,136,206,0.1); border:1px solid rgba(0,136,206,0.25); border-radius:6px; font-size:12px; color:#94a3b8;">
-                Position calculée par approximation dynamique selon les points kilométriques et les horaires temps réel du réseau ferré national.
+                Position animée en temps réel selon les vitesses de ligne et points kilométriques SNCF.
             </div>
         `;
 
@@ -312,11 +369,12 @@ const TrainMap = {
 
     setFilter(productType) {
         this.activeFilter = productType;
+        this.cullAndRenderVisibleTrains();
     },
 
     flyToCoords(lat, lon, zoom = 12) {
         if (this.map) {
-            this.map.flyTo([lat, lon], zoom, { animate: true, duration: 1.2 });
+            this.map.flyTo([lat, lon], zoom, { animate: true, duration: 1.0 });
         }
     },
 

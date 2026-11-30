@@ -60,7 +60,10 @@ window.App = {
             viewBoard.classList.remove('active');
             // Leaflet nécessite un resize quand le conteneur redevient visible
             setTimeout(() => {
-                if (TrainMap.map) TrainMap.map.invalidateSize();
+                if (TrainMap.map) {
+                    TrainMap.map.invalidateSize();
+                    TrainMap.cullAndRenderVisibleTrains();
+                }
             }, 100);
         } else {
             btnBoard.classList.add('active');
@@ -154,8 +157,9 @@ window.App = {
 
         let html = '';
         stations.forEach(s => {
+            const uicCode = s.query_uic || s.uic;
             html += `
-                <div class="autocomplete-item" onclick="window.App.selectStation('${s.uic}', '${this.escapeHtml(s.name)}', ${s.lat}, ${s.lon})">
+                <div class="autocomplete-item" onclick="window.App.selectStation('${uicCode}', '${this.escapeHtml(s.name)}', ${s.lat}, ${s.lon})">
                     <span class="autocomplete-item-name">${this.escapeHtml(s.name)}</span>
                     <span class="autocomplete-item-badge">UIC ${s.uic}</span>
                 </div>
@@ -176,10 +180,10 @@ window.App = {
 
         // Si des coordonnées sont présentes, zoomer dessus sur la carte
         if (lat && lon) {
-            TrainMap.flyToCoords(lat, lon, 13);
+            TrainMap.flyToCoords(lat, lon, 12);
         }
 
-        // Basculer vers la vue panneau pour voir immédiatement les horaires
+        // Basculer vers la vue panneau pour voir immédiatement les horaires de cette gare
         this.switchView('board');
     },
 

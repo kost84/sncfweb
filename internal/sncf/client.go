@@ -56,6 +56,12 @@ func MapProductType(p string) (typeKey, typeLabel string) {
 // FetchStationTimetable récupère les départs et arrivées en direct pour une gare donnée
 func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error) {
 	station, found := c.sm.GetStationByUIC(uic)
+	if !found && strings.Contains(uic, ",") {
+		// Essayer avec le premier code UIC si c'est une liste combinée
+		firstUIC := strings.TrimSpace(strings.Split(uic, ",")[0])
+		station, found = c.sm.GetStationByUIC(firstUIC)
+	}
+
 	if !found {
 		station = Station{
 			UIC:  uic,
@@ -63,7 +69,12 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		}
 	}
 
-	url := fmt.Sprintf("https://api.trainnomade.fr/gare/%s.json", uic)
+	queryCode := uic
+	if station.QueryUIC != "" {
+		queryCode = station.QueryUIC
+	}
+
+	url := fmt.Sprintf("https://api.trainnomade.fr/gare/%s.json", queryCode)
 	resp, err := c.httpClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("erreur lors de la requête api.trainnomade.fr: %w", err)
