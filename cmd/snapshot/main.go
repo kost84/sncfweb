@@ -1,5 +1,5 @@
 // Programme d'export de l'annuaire statique des gares françaises (web/data/stations.json)
-// incluant les gares RATP RER A/B et les hubs ferroviaires frontaliers pour le mode temps réel direct.
+// incluant les gares RATP RER A/B, les hubs frontaliers et la catégorie ferroviaire de chaque gare.
 package main
 
 import (
@@ -24,11 +24,67 @@ type outStation struct {
 	QueryUIC string  `json:"query_uic,omitempty"`
 	Name     string  `json:"name"`
 	Segment  string  `json:"segment,omitempty"`
+	Category string  `json:"category,omitempty"`
 	Lat      float64 `json:"lat"`
 	Lon      float64 `json:"lon"`
 }
 
-func exportStationsJSON(outDir string, all []sncf.Station, hubs map[string]sncf.Station) error {
+func categoryRank(cat string) int {
+	switch cat {
+	case "TGV", "EUROSTAR":
+		return 4
+	case "INTERCITES":
+		return 3
+	case "TER":
+		return 2
+	case "TRANSILIEN":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func buildLiveCategoryMap(sm *sncf.StationManager) map[string]string {
+	result := make(map[string]string)
+	client := sncf.NewAPIClient()
+	feed, err := client.FetchGlobalTrainsFeed()
+	if err != nil || feed == nil {
+		log.Printf("avertissement: flux global indisponible pour enrichir les catégories (%v)", err)
+		return result
+	}
+
+	updateCat := func(uic, cat string) {
+		if uic == "" || cat == "" {
+			return
+		}
+		normCat := cat
+		if normCat == "EUROSTAR" {
+			normCat = "TGV"
+		}
+		if normCat != "TGV" && normCat != "INTERCITES" && normCat != "TER" && normCat != "TRANSILIEN" {
+			return
+		}
+		key := uic
+		if st, ok := sm.GetStationByUIC(uic); ok && st.UIC != "" {
+			key = st.UIC
+		}
+		if categoryRank(normCat) > categoryRank(result[key]) {
+			result[key] = normCat
+		}
+	}
+
+	for _, t := range feed.Trains {
+		cat, _ := sncf.MapProductType(t.P)
+		updateCat(t.O, cat)
+		updateCat(t.De, cat)
+		for _, stop := range t.Ar {
+			updateCat(stop.S, cat)
+		}
+	}
+	return result
+}
+
+func exportStationsJSON(outDir string, all []sncf.Station, hubs map[string]sncf.Station, liveCats map[string]string) error {
 	seenNames := make(map[string]bool, len(all))
 	out := make([]outStation, 0, len(all))
 	for _, s := range all {
@@ -44,11 +100,25 @@ func exportStationsJSON(outDir string, all []sncf.Station, hubs map[string]sncf.
 		if qUIC == "" {
 			qUIC = s.UIC
 		}
+		cat := s.Category
+		for _, candidateUIC := range append([]string{s.UIC}, strings.Split(qUIC, ",")...) {
+			u := strings.TrimSpace(candidateUIC)
+			if lc := liveCats[u]; lc != "" && categoryRank(lc) > categoryRank(cat) {
+				cat = lc
+			} else if lc != "" && cat == "INTERCITES" && lc == "TER" {
+				// Conserver la catégorie réelle si le trafic observé est uniquement TER
+				cat = lc
+			}
+		}
+		if cat == "" {
+			cat = "TER"
+		}
 		out = append(out, outStation{
 			UIC:      s.UIC,
 			QueryUIC: qUIC,
 			Name:     s.Name,
 			Segment:  s.Segment,
+			Category: cat,
 			Lat:      r5(s.Lat),
 			Lon:      r5(s.Lon),
 		})
@@ -103,9 +173,10 @@ func main() {
 	if !sm.WaitInitialLoad(90 * time.Second) {
 		log.Print("avertissement: délai dépassé pour le chargement complet des gares, export partiel")
 	}
+	liveCats := buildLiveCategoryMap(sm)
 	allStations := sm.GetAllStations()
 	foreignHubs := sm.GetForeignHubs()
-	if err := exportStationsJSON(*outDir, allStations, foreignHubs); err != nil {
+	if err := exportStationsJSON(*outDir, allStations, foreignHubs, liveCats); err != nil {
 		log.Fatal(err)
 	}
 }

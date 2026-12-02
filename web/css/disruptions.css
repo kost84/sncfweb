@@ -1,0 +1,286 @@
+/* ==========================================================================
+   VOIE WEB - Vue Perturbations & Info-trafic en direct
+   ========================================================================== */
+
+#disruptionsView {
+    padding: 20px 24px;
+    overflow-y: auto;
+    background: var(--surface-page);
+}
+
+.disruptions-container {
+    max-width: 1320px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.disruptions-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-left: 6px solid var(--sncf-red);
+    border-radius: 4px;
+    padding: 16px 20px;
+}
+
+.disruptions-title {
+    font-size: 21px;
+    font-weight: 800;
+    color: var(--sncf-navy);
+    letter-spacing: 0.2px;
+}
+
+.disruptions-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 3px;
+}
+
+.disruptions-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.disruption-kpi-card {
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 14px 16px;
+}
+
+.disruption-kpi-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+}
+
+.disruption-kpi-val {
+    font-size: 26px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--sncf-navy);
+}
+
+.disruption-kpi-val.highlight-red { color: var(--sncf-red); }
+.disruption-kpi-val.highlight-orange { color: #b45309; }
+.disruption-kpi-val.highlight-green { color: var(--sncf-green); }
+
+.disruptions-panels-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+.disruption-card {
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 16px 18px;
+}
+
+.disruption-card-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--sncf-navy);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-bottom: 12px;
+}
+
+.category-bars-list,
+.impacted-axes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.category-bar-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.category-bar-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.category-bar-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.category-bar-track {
+    height: 8px;
+    background: #e2e8f0;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.category-bar-fill {
+    height: 100%;
+    border-radius: 4px;
+    transition: width 0.35s ease;
+}
+
+.impacted-axis-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.impacted-axis-route {
+    font-weight: 600;
+    color: var(--text-primary);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.impacted-axis-badge {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 3px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.disruptions-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.disruptions-list-header .disruption-card-title {
+    margin-bottom: 0;
+}
+
+.disruptions-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.disr-severity-chip {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.disr-severity-chip:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.disr-severity-chip.active {
+    background: var(--sncf-navy);
+    border-color: var(--sncf-navy);
+    color: #ffffff;
+}
+
+.disr-type-select {
+    background: #ffffff;
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-family: var(--font-main);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.disruptions-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.disruptions-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 13px;
+}
+
+.disruptions-table th {
+    background: var(--surface-subtle);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.disruptions-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #eef1f5;
+    color: var(--text-primary);
+    vertical-align: middle;
+}
+
+.disruptions-table tbody tr:hover {
+    background: #f8fafc;
+}
+
+.disr-train-btn {
+    background: var(--sncf-navy);
+    color: #ffffff;
+    border: none;
+    border-radius: 3px;
+    padding: 4px 8px;
+    font-family: var(--font-main);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.disr-train-btn:hover {
+    background: var(--sncf-blue);
+}
+
+.disr-empty {
+    text-align: center;
+    padding: 24px;
+    color: var(--text-muted);
+    font-size: 13px;
+}

@@ -4,7 +4,7 @@
  */
 
 window.App = {
-    currentView: 'map', // 'map' ou 'board'
+    currentView: 'map', // 'map', 'board' ou 'disruptions'
     liveTrains: [],
     allStationsCache: [],
     searchDebounce: null,
@@ -16,6 +16,8 @@ window.App = {
     backendAvailable: !window.location.hostname.endsWith('github.io'),
     favoriteStations: [],
     activeAutocompleteIdx: -1,
+    pendingTrainFocus: null,
+    serverInitialData: null,
     currentStationMeta: {
         uic: '87686006',
         name: 'Paris - Gare de Lyon',
@@ -35,6 +37,7 @@ window.App = {
         this.bindOfflineEvents();
         this.bindKeyboardShortcuts();
         this.registerServiceWorker();
+        if (window.Disruptions) Disruptions.init();
         TrainMap.init();
         Boards.init();
         this.updateFavoriteButton(this.currentStationMeta.uic);
@@ -42,6 +45,7 @@ window.App = {
         this.bindSearch();
         this.bindFilters();
         this.bindQuickStations();
+        this.applyInitialRoute();
 
         // 1. Connexion au flux temps réel (SSE backend Go ou API SNCF directe)
         this.connectSSE();
@@ -88,6 +92,10 @@ window.App = {
     bindKeyboardShortcuts() {
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                if (typeof Boards !== 'undefined' && Boards.kioskMode) {
+                    Boards.exitKioskMode();
+                    return;
+                }
                 const dropdown = document.getElementById('autocompleteDropdown');
                 const input = document.getElementById('stationSearchInput');
                 if (dropdown && dropdown.style.display === 'block') {
@@ -137,6 +145,7 @@ window.App = {
                     if (data && data.trains) {
                         this.liveTrains = data.trains;
                         TrainMap.updateTrains(this.liveTrains);
+                        if (window.Disruptions) Disruptions.updateFromTrains(this.liveTrains);
                     }
                     if (data && data.stats) {
                         this.updateKPIs(data.stats);
@@ -188,6 +197,7 @@ window.App = {
         if (!el || !el.textContent.trim()) return;
         try {
             const data = JSON.parse(el.textContent.trim());
+            this.serverInitialData = data;
             if (data && data.stats) {
                 this.updateKPIs(data.stats);
             }
@@ -210,12 +220,12 @@ window.App = {
     bindNavigation() {
         const btnMap = document.getElementById('btnViewMap');
         const btnBoard = document.getElementById('btnViewBoard');
+        const btnDisr = document.getElementById('btnViewDisruptions');
         const btnRefresh = document.getElementById('btnRefresh');
 
-        if (btnMap && btnBoard) {
-            btnMap.addEventListener('click', () => this.switchView('map'));
-            btnBoard.addEventListener('click', () => this.switchView('board'));
-        }
+        if (btnMap) btnMap.addEventListener('click', () => this.switchView('map'));
+        if (btnBoard) btnBoard.addEventListener('click', () => this.switchView('board'));
+        if (btnDisr) btnDisr.addEventListener('click', () => this.switchView('disruptions'));
 
         if (btnRefresh) {
             btnRefresh.addEventListener('click', () => {
@@ -231,41 +241,185 @@ window.App = {
         }
     },
 
-    switchView(viewName) {
+    getBasePathname() {
+        const p = window.location.pathname || '/';
+        if (p.startsWith('/gare/') || p.startsWith('/train/')) {
+            return '/';
+        }
+        return p;
+    },
+
+    buildShareURL(params = {}) {
+        const url = new URL(window.location.href);
+        url.pathname = this.getBasePathname();
+        url.hash = '';
+        ['gare', 'train', 'vue', 'view', 'tab', 'kiosk'].forEach(k => url.searchParams.delete(k));
+        Object.entries(params || {}).forEach(([k, v]) => {
+            if (v !== null && v !== undefined && String(v).trim() !== '') {
+                url.searchParams.set(k, String(v).trim());
+            }
+        });
+        return url;
+    },
+
+    syncURL(params = {}) {
+        try {
+            const url = this.buildShareURL(params);
+            window.history.replaceState(null, '', url.pathname + url.search);
+        } catch (e) {
+            // Ignorer si history API restreint
+        }
+    },
+
+    async copyShareLink(params = {}, btnEl = null) {
+        const shareUrl = this.buildShareURL(params).toString();
+        let copied = false;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(shareUrl);
+                copied = true;
+            }
+        } catch (e) {
+            // Repli textarea
+        }
+
+        if (!copied) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = shareUrl;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                copied = document.execCommand('copy');
+                document.body.removeChild(ta);
+            } catch (e) {
+                // Ignorer
+            }
+        }
+
+        if (btnEl) {
+            if (!btnEl.dataset.origLabel) {
+                btnEl.dataset.origLabel = btnEl.textContent;
+            }
+            btnEl.textContent = copied ? 'Lien copié \u2713' : shareUrl;
+            btnEl.classList.add('copied');
+            if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+            btnEl._copyTimer = setTimeout(() => {
+                btnEl.textContent = btnEl.dataset.origLabel || 'Copier le lien';
+                btnEl.classList.remove('copied');
+            }, 1800);
+        }
+        return shareUrl;
+    },
+
+    async applyInitialRoute() {
+        const sp = new URLSearchParams(window.location.search);
+        const sData = this.serverInitialData || {};
+
+        const vueParam = (sp.get('vue') || sp.get('view') || '').toLowerCase();
+        const trainParam = (sp.get('train') || sData.train_number || '').trim();
+        const gareParam = (sp.get('gare') || sData.station_uic || '').trim();
+        const tabParam = (sp.get('tab') || '').toLowerCase();
+        const kioskParam = sp.get('kiosk') === '1';
+
+        if (vueParam === 'perturbations' || vueParam === 'disruptions') {
+            this.switchView('disruptions', false);
+            return;
+        }
+
+        if (trainParam) {
+            this.pendingTrainFocus = trainParam;
+            this.switchView('map', false);
+            if (window.TrainMap && TrainMap.focusTrainByNumber(trainParam)) {
+                this.pendingTrainFocus = null;
+            }
+            return;
+        }
+
+        if (gareParam) {
+            Boards.currentUIC = gareParam;
+            this.switchView('board', false);
+            if (tabParam === 'arrivals') {
+                Boards.setTab('arrivals', false);
+            }
+            if (kioskParam) {
+                Boards.enterKioskMode();
+            }
+
+            let stationName = (sData.station_uic === gareParam && sData.station_name) ? sData.station_name : '';
+            let lat = null;
+            let lon = null;
+            if (!stationName && window.LiveSNCF && LiveSNCF.ensureStationsLoaded) {
+                const list = await LiveSNCF.ensureStationsLoaded();
+                if (this.allStationsCache.length === 0 && Array.isArray(list)) {
+                    this.allStationsCache = list;
+                }
+                const found = LiveSNCF.getStationByUIC ? LiveSNCF.getStationByUIC(gareParam) : null;
+                if (found) {
+                    stationName = found.name || '';
+                    lat = found.lat || null;
+                    lon = found.lon || null;
+                }
+            }
+            this.selectStation(gareParam, stationName || `Gare SNCF (${gareParam})`, lat, lon, false);
+        }
+    },
+
+    switchView(viewName, syncUrl = true) {
+        if (viewName !== 'board' && typeof Boards !== 'undefined' && Boards.kioskMode) {
+            Boards.exitKioskMode();
+        }
+
         this.currentView = viewName;
         const btnMap = document.getElementById('btnViewMap');
         const btnBoard = document.getElementById('btnViewBoard');
+        const btnDisr = document.getElementById('btnViewDisruptions');
         const viewMap = document.getElementById('mapView');
         const viewBoard = document.getElementById('boardView');
+        const viewDisr = document.getElementById('disruptionsView');
+
+        const pairs = [
+            ['map', btnMap, viewMap],
+            ['board', btnBoard, viewBoard],
+            ['disruptions', btnDisr, viewDisr]
+        ];
+        pairs.forEach(([key, btn, panel]) => {
+            const active = key === viewName;
+            if (btn) {
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', String(active));
+            }
+            if (panel) {
+                panel.classList.toggle('active', active);
+            }
+        });
 
         if (viewName === 'map') {
-            if (btnMap) {
-                btnMap.classList.add('active');
-                btnMap.setAttribute('aria-pressed', 'true');
-            }
-            if (btnBoard) {
-                btnBoard.classList.remove('active');
-                btnBoard.setAttribute('aria-pressed', 'false');
-            }
-            if (viewMap) viewMap.classList.add('active');
-            if (viewBoard) viewBoard.classList.remove('active');
             setTimeout(() => {
                 if (TrainMap.map) {
                     TrainMap.map.invalidateSize();
                     TrainMap.cullAndRenderVisibleTrains();
+                    TrainMap.cullAndRenderVisibleStations();
                 }
             }, 100);
-        } else {
-            if (btnBoard) {
-                btnBoard.classList.add('active');
-                btnBoard.setAttribute('aria-pressed', 'true');
+        }
+
+        if (syncUrl) {
+            if (viewName === 'map') {
+                const sel = window.TrainMap && TrainMap.selectedTrain ? { train: TrainMap.selectedTrain.train_number } : {};
+                this.syncURL(sel);
+            } else if (viewName === 'board') {
+                const primaryUIC = this.normalizeFavKey((typeof Boards !== 'undefined' && Boards.currentUIC) || this.currentStationMeta.uic);
+                this.syncURL({
+                    gare: primaryUIC || null,
+                    tab: (typeof Boards !== 'undefined' && Boards.currentTab !== 'departures') ? Boards.currentTab : null,
+                    kiosk: (typeof Boards !== 'undefined' && Boards.kioskMode) ? '1' : null
+                });
+            } else if (viewName === 'disruptions') {
+                this.syncURL({ vue: 'perturbations' });
             }
-            if (btnMap) {
-                btnMap.classList.remove('active');
-                btnMap.setAttribute('aria-pressed', 'false');
-            }
-            if (viewBoard) viewBoard.classList.add('active');
-            if (viewMap) viewMap.classList.remove('active');
         }
     },
 
@@ -628,7 +782,7 @@ window.App = {
         if (input) input.setAttribute('aria-expanded', 'true');
     },
 
-    selectStation(uic, name, lat, lon) {
+    selectStation(uic, name, lat, lon, syncUrl = true) {
         const dropdown = document.getElementById('autocompleteDropdown');
         const input = document.getElementById('stationSearchInput');
         if (dropdown) dropdown.style.display = 'none';
@@ -651,7 +805,7 @@ window.App = {
             TrainMap.flyToCoords(lat, lon, 12);
         }
 
-        this.switchView('board');
+        this.switchView('board', syncUrl);
     },
 
     async refreshLiveData(silent = false) {
@@ -683,6 +837,7 @@ window.App = {
 
             this.liveTrains = data.trains || [];
             TrainMap.updateTrains(this.liveTrains);
+            if (window.Disruptions) Disruptions.updateFromTrains(this.liveTrains);
 
             if (data.stats) {
                 this.updateKPIs(data.stats);

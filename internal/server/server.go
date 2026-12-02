@@ -18,7 +18,7 @@ import (
 
 // Version est l'unique source de vérité du versioning des assets (?v=...) et de app_version.
 // Elle est injectée par le serveur dans index.html au rendu (voir addAssetVersion).
-const Version = "2.0.0-beta"
+const Version = "2.1.0-beta"
 
 const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://api.trainnomade.fr https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
@@ -144,8 +144,9 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 	title := "VOIE WEB - Suivi des trains en direct & Horaires de gares"
 	stationName := ""
 	stationUIC := ""
+	trainNumber := ""
 
-	// Support des routes dynamiques comme /gare/{uic}
+	// Support des routes dynamiques /gare/{uic} et /train/{num}
 	pathParts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(pathParts) >= 2 && pathParts[0] == "gare" {
 		uic := pathParts[1]
@@ -153,6 +154,12 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 			stationName = st.Name
 			stationUIC = st.UIC
 			title = fmt.Sprintf("%s - Horaires de gare en direct | VOIE WEB", st.Name)
+		}
+	} else if len(pathParts) >= 2 && pathParts[0] == "train" {
+		num := strings.TrimSpace(pathParts[1])
+		if num != "" {
+			trainNumber = num
+			title = fmt.Sprintf("Train N° %s en direct | VOIE WEB", num)
 		}
 	}
 
@@ -162,6 +169,7 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 		"server_date":  serverDate,
 		"station_name": stationName,
 		"station_uic":  stationUIC,
+		"train_number": trainNumber,
 		"app_version":  Version,
 	}
 
@@ -169,6 +177,9 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 	safeJSON := strings.ReplaceAll(string(rawJSON), "</", "<\\/")
 
 	doc := string(rawHTML)
+	if len(pathParts) >= 2 && (pathParts[0] == "gare" || pathParts[0] == "train") {
+		doc = strings.Replace(doc, "<head>", "<head>\n    <base href=\"/\">", 1)
+	}
 	doc = strings.Replace(doc, `name="server-rendered" content="false"`, `name="server-rendered" content="true"`, 1)
 	doc = strings.Replace(doc, `name="server-timestamp" content=""`, fmt.Sprintf(`name="server-timestamp" content="%s"`, html.EscapeString(serverTime)), 1)
 	doc = strings.Replace(doc, `<title>VOIE WEB - Suivi des trains en direct &amp; Horaires de gares</title>`, fmt.Sprintf(`<title>%s</title>`, html.EscapeString(title)), 1)

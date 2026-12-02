@@ -14,6 +14,7 @@ type Station struct {
 	QueryUIC    string   `json:"query_uic,omitempty"` // Pour les gares multi-UICs (ex: 87318964,87981902)
 	AllUICs     []string `json:"all_uics,omitempty"`
 	Foreign     bool     `json:"foreign,omitempty"`
+	Category    string   `json:"category,omitempty"` // TGV, INTERCITES, TER, TRANSILIEN
 }
 
 // TrainPassage représente un passage de train dans une gare (départ ou arrivée)

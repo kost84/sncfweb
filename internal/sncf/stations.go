@@ -372,6 +372,49 @@ func (sm *StationManager) GetForeignHubs() map[string]Station {
 	return out
 }
 
+var idfDepartments = map[string]bool{
+	"75": true, "77": true, "78": true, "91": true,
+	"92": true, "93": true, "94": true, "95": true,
+}
+
+var majorTGVStationUICs = map[string]bool{
+	"87686006": true, "87391003": true, "87271007": true, "87113001": true,
+	"87723197": true, "87722025": true, "87751008": true, "87286005": true,
+	"87286013": true, "87581009": true, "87212027": true, "87481002": true,
+	"87471003": true, "87611004": true, "87756056": true, "87773002": true,
+	"87688887": true, "87747006": true, "87755009": true, "87713040": true,
+	"87192039": true, "87141002": true, "87182063": true, "87726000": true,
+	"87746008": true, "87718007": true, "87784009": true, "87571000": true,
+	"87571240": true, "87396002": true, "87484006": true, "87318964": true,
+	"87765008": true, "87754994": true, "87001479": true, "87474007": true,
+	"87673400": true, "87763029": true, "87191007": true, "87319012": true,
+}
+
+// classifyStationCategory détermine la catégorie ferroviaire de base d'une gare (TGV, INTERCITES, TER, TRANSILIEN).
+func classifyStationCategory(name, uic, segment, dept string) string {
+	lower := strings.ToLower(name)
+	cleanUIC := strings.TrimSpace(uic)
+	if strings.HasPrefix(cleanUIC, "87758") {
+		return "TRANSILIEN"
+	}
+	if strings.Contains(lower, "tgv") || majorTGVStationUICs[cleanUIC] {
+		return "TGV"
+	}
+	if cleanUIC == "87547000" || cleanUIC == "87547026" || cleanUIC == "87384008" || cleanUIC == "87384003" {
+		return "INTERCITES"
+	}
+	if idfDepartments[strings.TrimSpace(dept)] {
+		return "TRANSILIEN"
+	}
+	if strings.Contains(lower, "rer") {
+		return "TRANSILIEN"
+	}
+	if normalizeSegment(segment) == "A" && !idfDepartments[strings.TrimSpace(dept)] {
+		return "INTERCITES"
+	}
+	return "TER"
+}
+
 func (sm *StationManager) addOrUpdate(s Station) {
 	if s.UIC == "" || s.Name == "" {
 		return
@@ -381,6 +424,9 @@ func (sm *StationManager) addOrUpdate(s Station) {
 	}
 	if s.QueryUIC != "" {
 		s.QueryUIC = mergeQueryUICs(s.QueryUIC)
+	}
+	if !s.Foreign && s.Category == "" {
+		s.Category = classifyStationCategory(s.Name, s.UIC, s.Segment, s.Departement)
 	}
 	sm.stations[s.UIC] = s
 }
@@ -634,15 +680,21 @@ func (sm *StationManager) refreshSNCFStationsOnce() int {
 
 			combinedUIC := mergeQueryUICs(validSubs...)
 			seg := normalizeSegment(item.SegmentDRG)
+			dept := ""
+			if len(item.CodeINSEE) >= 2 {
+				dept = item.CodeINSEE[:2]
+			}
 			for _, cleanSub := range validSubs {
 				station := Station{
-					UIC:      cleanSub,
-					Name:     item.Nom,
-					Segment:  seg,
-					Lat:      item.PositionGeographique.Lat,
-					Lon:      item.PositionGeographique.Lon,
-					QueryUIC: combinedUIC,
-					AllUICs:  validSubs,
+					UIC:         cleanSub,
+					Name:        item.Nom,
+					Segment:     seg,
+					Lat:         item.PositionGeographique.Lat,
+					Lon:         item.PositionGeographique.Lon,
+					Departement: dept,
+					QueryUIC:    combinedUIC,
+					AllUICs:     validSubs,
+					Category:    classifyStationCategory(item.Nom, cleanSub, seg, dept),
 				}
 				if existing, exists := sm.stations[cleanSub]; exists {
 					if existing.Foreign {
@@ -654,6 +706,9 @@ func (sm *StationManager) refreshSNCFStationsOnce() int {
 					}
 					if station.Segment == "" && existing.Segment != "" {
 						station.Segment = existing.Segment
+					}
+					if existing.Category == "TGV" {
+						station.Category = "TGV"
 					}
 				}
 				sm.stations[cleanSub] = station

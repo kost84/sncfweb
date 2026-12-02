@@ -47,8 +47,8 @@ func TestDynamicHTMLRendering(t *testing.T) {
 	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "https://api.trainnomade.fr") {
 		t.Errorf("CSP connect-src doit autoriser https://api.trainnomade.fr, obtenu %q", rr.Header().Get("Content-Security-Policy"))
 	}
-	if Version != "2.0.0-beta" {
-		t.Errorf("Version attendue 2.0.0-beta, obtenu %q", Version)
+	if Version != "2.1.0-beta" {
+		t.Errorf("Version attendue 2.1.0-beta, obtenu %q", Version)
 	}
 
 	body := rr.Body.String()
@@ -87,6 +87,36 @@ func TestDynamicStationRoute(t *testing.T) {
 	// La gare 87686006 correspond à Paris Gare de Lyon
 	if !strings.Contains(body, "Paris") && !strings.Contains(body, "Horaires") {
 		t.Errorf("Le titre dynamique de gare est absent dans le rendu: %s", body[:400])
+	}
+	if !strings.Contains(body, `<base href="/">`) {
+		t.Errorf("<base href=\"/\"> attendu dans le rendu SSR de /gare/{uic}")
+	}
+}
+
+func TestDynamicTrainRoute(t *testing.T) {
+	srv := NewServer("../../web")
+
+	req, err := http.NewRequest("GET", "/train/9830", nil)
+	if err != nil {
+		t.Fatalf("Erreur création requête: %v", err)
+	}
+
+	rr := httptest.NewRecorder()
+	srv.mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Errorf("Code HTTP attendu 200, obtenu %d", rr.Code)
+	}
+
+	body := rr.Body.String()
+	if !strings.Contains(body, "Train N° 9830") {
+		t.Errorf("Le titre dynamique de train est absent: %s", body[:400])
+	}
+	if !strings.Contains(body, `"train_number":"9830"`) {
+		t.Errorf("Payload train_number=9830 manquant dans server-initial-data")
+	}
+	if !strings.Contains(body, `<base href="/">`) {
+		t.Errorf("<base href=\"/\"> attendu dans le rendu SSR de /train/{num}")
 	}
 }
 

@@ -54,6 +54,7 @@
     <link rel="stylesheet" href="css/filters.css">
     <link rel="stylesheet" href="css/map.css">
     <link rel="stylesheet" href="css/board.css">
+    <link rel="stylesheet" href="css/disruptions.css">
     <link rel="stylesheet" href="css/responsive.css">
     <link rel="stylesheet" href="css/banner.css">
 </head>
@@ -104,11 +105,16 @@
                 <div class="view-switch" role="group" aria-label="Changer de vue">
                     <button class="nav-btn active" id="btnViewMap" data-view="map" type="button" aria-pressed="true">
                         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
-                        <span>Carte des Rails</span>
+                        <span>Carte</span>
                     </button>
                     <button class="nav-btn" id="btnViewBoard" data-view="board" type="button" aria-pressed="false">
                         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
-                        <span>Panneau de Gare</span>
+                        <span>Gare</span>
+                    </button>
+                    <button class="nav-btn" id="btnViewDisruptions" data-view="disruptions" type="button" aria-pressed="false">
+                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                        <span>Perturbations</span>
+                        <span class="nav-badge" id="disruptionsBadge" hidden>0</span>
                     </button>
                 </div>
                 <button class="action-btn" id="btnRefresh" type="button" aria-label="Actualiser les données" title="Actualiser les données immédiatement">
@@ -181,11 +187,24 @@
                         <div class="switcher-group" role="group" aria-label="Moteur de rendu">
                             <button class="switcher-btn active" id="btnEngineCanvas" data-engine="canvas" type="button" aria-pressed="true" title="Rendu matériel Canvas 2D (Support 5000+ trains à 60 FPS)">
                                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                                <span>Canvas 2D (60 FPS)</span>
+                                <span>Canvas 2D</span>
                             </button>
                             <button class="switcher-btn" id="btnEngineDOM" data-engine="dom" type="button" aria-pressed="false" title="Rendu standard DOM HTML/SVG">
                                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>
-                                <span>Marqueurs DOM</span>
+                                <span>DOM</span>
+                            </button>
+                        </div>
+                        <div class="switcher-group" role="group" aria-label="Coloration des trains">
+                            <button class="switcher-btn active" id="btnColorType" data-color="type" type="button" aria-pressed="true" title="Colorer les trains par catégorie (TGV, TER, Intercités, RER)">
+                                <span>Type</span>
+                            </button>
+                            <button class="switcher-btn" id="btnColorStatus" data-color="status" type="button" aria-pressed="false" title="Colorer les trains par ponctualité (à l'heure, retardé, supprimé)">
+                                <span>État</span>
+                            </button>
+                        </div>
+                        <div class="switcher-group" role="group" aria-label="Affichage des gares">
+                            <button class="switcher-btn active" id="btnToggleStations" type="button" aria-pressed="true" title="Afficher ou masquer les points gares cliquables (régionales incluses)">
+                                <span>Gares</span>
                             </button>
                         </div>
                     </div>
@@ -193,11 +212,20 @@
 
                 <!-- Légende de la carte -->
                 <div class="map-legend">
-                    <div class="legend-header">Trafic en direct</div>
-                    <div class="legend-item"><span class="badge-dot on-time"></span> À l'heure (&lt; 3 min)</div>
-                    <div class="legend-item"><span class="badge-dot delayed-low"></span> Retard modéré (3-15 min)</div>
-                    <div class="legend-item"><span class="badge-dot delayed-high"></span> Retard important (&gt; 15 min)</div>
-                    <div class="legend-item"><span class="badge-dot cancelled"></span> Train Supprimé</div>
+                    <div class="legend-header">Types de trains</div>
+                    <div class="legend-item"><span class="badge-dot type-tgv"></span> TGV INOUI / OUIGO</div>
+                    <div class="legend-item"><span class="badge-dot type-ter"></span> TER Régional</div>
+                    <div class="legend-item"><span class="badge-dot type-intercites"></span> Intercités</div>
+                    <div class="legend-item"><span class="badge-dot type-transilien"></span> RER / Transilien</div>
+                    <div class="legend-item"><span class="badge-dot type-eurostar"></span> Eurostar / Lyria</div>
+                    <div class="legend-item legend-subnote"><span class="badge-ring status-delay-ring"></span> Contour orange / rouge : retard / supprimé</div>
+
+                    <div class="legend-divider"></div>
+                    <div class="legend-header">Gares (cliquables)</div>
+                    <div class="legend-item"><span class="badge-ring station-tgv"></span> Gare TGV</div>
+                    <div class="legend-item"><span class="badge-ring station-intercites"></span> Gare Intercités</div>
+                    <div class="legend-item"><span class="badge-ring station-ter"></span> Gare TER régionale</div>
+                    <div class="legend-item"><span class="badge-ring station-transilien"></span> Gare RER / Transilien</div>
 
                     <div class="legend-divider"></div>
                     <div class="legend-header">Voies ferrées (OpenRailwayMap)</div>
@@ -221,6 +249,14 @@
 
             <!-- VUE 2 : TABLEAU D'AFFICHAGE DE GARE (DEPARTS / ARRIVEES) -->
             <section id="boardView" class="view-panel" data-mode="departures">
+                <div class="kiosk-bar" id="kioskBar" hidden>
+                    <span class="kiosk-bar-label">MODE ÉCRAN DE GARE (KIOSQUE)</span>
+                    <div class="kiosk-bar-actions">
+                        <button type="button" class="kiosk-bar-btn" id="btnKioskAutoSwap" aria-pressed="false">Alternance Départs/Arrivées (20s)</button>
+                        <button type="button" class="kiosk-bar-btn kiosk-exit-btn" id="btnExitKiosk">Quitter (Échap)</button>
+                    </div>
+                </div>
+
                 <div class="station-hero">
                     <div class="station-hero-info">
                         <div class="station-meta">
@@ -230,6 +266,8 @@
                         <div class="station-title-row">
                             <h1 class="station-title" id="boardStationName">Paris - Gare de Lyon</h1>
                             <button id="btnToggleFavorite" class="fav-star-btn" type="button" aria-label="Ajouter cette gare aux favoris" aria-pressed="false" title="Ajouter aux favoris">☆</button>
+                            <button id="btnShareStation" class="hero-tool-btn" type="button" aria-label="Copier le lien direct vers cette gare" title="Copier le lien vers cette gare">Copier le lien</button>
+                            <button id="btnKioskMode" class="hero-tool-btn hero-tool-btn--tv" type="button" aria-label="Afficher en mode écran de gare plein écran" title="Mode Écran de gare (TV / Kiosque)">Écran TV</button>
                         </div>
                     </div>
 
@@ -257,6 +295,25 @@
                     </div>
                 </div>
 
+                <!-- Filtres dans le panneau de gare -->
+                <div class="board-filters-bar" id="boardFiltersBar">
+                    <div class="board-filter-chips" role="group" aria-label="Filtrer les trains en gare par type">
+                        <button type="button" class="board-filter-chip active" data-board-type="ALL" aria-pressed="true">Tous</button>
+                        <button type="button" class="board-filter-chip" data-board-type="TGV" aria-pressed="false">TGV</button>
+                        <button type="button" class="board-filter-chip" data-board-type="TER" aria-pressed="false">TER</button>
+                        <button type="button" class="board-filter-chip" data-board-type="INTERCITES" aria-pressed="false">Intercités</button>
+                        <button type="button" class="board-filter-chip" data-board-type="TRANSILIEN" aria-pressed="false">RER / Transilien</button>
+                    </div>
+                    <div class="board-filter-chips" id="boardSectorGroup" role="group" aria-label="Filtrer par secteur" hidden>
+                        <button type="button" class="board-sector-chip active" data-sector="ALL" aria-pressed="true">Tout secteur</button>
+                        <button type="button" class="board-sector-chip" data-sector="GL" aria-pressed="false">Grandes Lignes</button>
+                        <button type="button" class="board-sector-chip" data-sector="BANLIEUE" aria-pressed="false">RER / Banlieue</button>
+                    </div>
+                    <div class="board-quick-search">
+                        <input type="search" id="boardQuickFilter" class="board-quick-input" placeholder="Filtrer destination, N° ou voie..." aria-label="Filtrer le panneau de gare">
+                    </div>
+                </div>
+
                 <!-- Tableau de départs / arrivées inspiré des afficheurs de gare -->
                 <div class="board-table-container">
                     <table class="sncf-board-table">
@@ -276,6 +333,86 @@
                             </tr>
                         </tbody>
                     </table>
+                </div>
+            </section>
+
+            <!-- VUE 3 : PERTURBATIONS & INFO-TRAFIC EN DIRECT -->
+            <section id="disruptionsView" class="view-panel" aria-label="Perturbations et info-trafic en direct">
+                <div class="disruptions-container">
+                    <div class="disruptions-hero">
+                        <div>
+                            <h1 class="disruptions-title">Info-trafic &amp; Perturbations en direct</h1>
+                            <p class="disruptions-subtitle" id="disruptionsUpdated">Analyse temps réel du réseau national (heure de France)</p>
+                        </div>
+                        <button type="button" class="hero-tool-btn" id="btnShareDisruptions">Copier le lien</button>
+                    </div>
+
+                    <div class="disruptions-kpi-grid">
+                        <div class="disruption-kpi-card">
+                            <div class="disruption-kpi-label">Trains supprimés</div>
+                            <div class="disruption-kpi-val highlight-red" id="disrCancelledCount">0</div>
+                        </div>
+                        <div class="disruption-kpi-card">
+                            <div class="disruption-kpi-label">Retards &gt; 15 min</div>
+                            <div class="disruption-kpi-val highlight-red" id="disrMajorDelayCount">0</div>
+                        </div>
+                        <div class="disruption-kpi-card">
+                            <div class="disruption-kpi-label">Retards 3 à 15 min</div>
+                            <div class="disruption-kpi-val highlight-orange" id="disrMinorDelayCount">0</div>
+                        </div>
+                        <div class="disruption-kpi-card">
+                            <div class="disruption-kpi-label">Ponctualité nationale</div>
+                            <div class="disruption-kpi-val highlight-green" id="disrPunctuality">--%</div>
+                        </div>
+                    </div>
+
+                    <div class="disruptions-panels-grid">
+                        <div class="disruption-card">
+                            <h2 class="disruption-card-title">Ponctualité par catégorie de train</h2>
+                            <div id="disrCategoryBars" class="category-bars-list"></div>
+                        </div>
+                        <div class="disruption-card">
+                            <h2 class="disruption-card-title">Axes les plus impactés</h2>
+                            <div id="disrImpactedAxes" class="impacted-axes-list"></div>
+                        </div>
+                    </div>
+
+                    <div class="disruption-card">
+                        <div class="disruptions-list-header">
+                            <h2 class="disruption-card-title">Trains perturbés en circulation</h2>
+                            <div class="disruptions-filter-row">
+                                <div class="board-filter-chips" role="group" aria-label="Gravité des perturbations">
+                                    <button type="button" class="disr-severity-chip active" data-severity="all" aria-pressed="true">Tous incidents</button>
+                                    <button type="button" class="disr-severity-chip" data-severity="cancelled" aria-pressed="false">Supprimés</button>
+                                    <button type="button" class="disr-severity-chip" data-severity="delay15" aria-pressed="false">&gt; 15 min</button>
+                                    <button type="button" class="disr-severity-chip" data-severity="delay3" aria-pressed="false">3–15 min</button>
+                                </div>
+                                <select id="disrTypeSelect" class="disr-type-select" aria-label="Filtrer les perturbations par type de train">
+                                    <option value="ALL">Tous les types</option>
+                                    <option value="TGV">TGV INOUI / OUIGO</option>
+                                    <option value="TER">TER Régional</option>
+                                    <option value="INTERCITES">Intercités</option>
+                                    <option value="TRANSILIEN">RER / Transilien</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="disruptions-table-wrap">
+                            <table class="disruptions-table">
+                                <thead>
+                                    <tr>
+                                        <th>Train</th>
+                                        <th>Type</th>
+                                        <th>Origine &rarr; Destination</th>
+                                        <th>Prochain arrêt</th>
+                                        <th>Impact</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="disruptionsTableBody">
+                                    <tr><td colspan="5" class="loading-cell">Chargement du flux temps réel...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </section>
         </main>
@@ -299,6 +436,7 @@
     <script src="js/rail_corridors.js"></script>
     <script src="js/live_sncf.js"></script>
     <script src="js/boards.js"></script>
+    <script src="js/disruptions.js"></script>
     <script src="js/map.js"></script>
     <script src="js/app.js"></script>
 </body>

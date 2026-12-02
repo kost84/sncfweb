@@ -7,7 +7,7 @@
  * Tous les chemins sont relatifs (site servi sous /sncfweb/ sur GitHub Pages).
  */
 
-const CACHE_VERSION = 'v2.0.0-beta';
+const CACHE_VERSION = 'v2.1.0-beta';
 const CACHE_NAME = 'voieweb-shell-' + CACHE_VERSION;
 const TILE_CACHE_NAME = 'voieweb-tiles-' + CACHE_VERSION;
 const MAX_TILE_ENTRIES = 300;
@@ -22,6 +22,7 @@ const PRECACHE_ASSETS = [
     './css/filters.css',
     './css/map.css',
     './css/board.css',
+    './css/disruptions.css',
     './css/responsive.css',
     './css/banner.css',
     './vendor/leaflet/leaflet.css',
@@ -30,6 +31,7 @@ const PRECACHE_ASSETS = [
     './js/rail_corridors.js',
     './js/live_sncf.js',
     './js/boards.js',
+    './js/disruptions.js',
     './js/map.js',
     './js/app.js',
     './data/stations.json',

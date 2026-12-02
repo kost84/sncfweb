@@ -72,7 +72,45 @@
 .station-title-row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.hero-tool-btn {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-strong);
+    color: var(--sncf-navy);
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: var(--transition-fast);
+    white-space: nowrap;
+}
+
+.hero-tool-btn:hover {
+    background: #e6f3fb;
+    border-color: var(--sncf-blue);
+    color: #005596;
+}
+
+.hero-tool-btn--tv {
+    background: var(--sncf-navy);
+    border-color: var(--sncf-navy);
+    color: #ffffff;
+}
+
+.hero-tool-btn--tv:hover {
+    background: var(--sncf-blue-dark);
+    border-color: var(--sncf-blue-dark);
+    color: #ffffff;
+}
+
+.hero-tool-btn.copied {
+    background: #dcfce7;
+    border-color: #16a34a;
+    color: #166534;
 }
 
 .station-title {
@@ -219,6 +257,182 @@
     font-size: 12px;
     color: var(--text-muted);
     padding-bottom: 8px;
+}
+
+/* Barre de filtres interne au panneau de gare */
+.board-filters-bar {
+    max-width: 1320px;
+    margin: 0 auto 10px auto;
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.board-filter-chips {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.board-filter-chips[hidden] {
+    display: none !important;
+}
+
+.board-filter-chip,
+.board-sector-chip {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    padding: 4px 10px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition-fast);
+    white-space: nowrap;
+}
+
+.board-filter-chip:hover,
+.board-sector-chip:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.board-filter-chip.active,
+.board-sector-chip.active {
+    background: var(--sncf-blue);
+    border-color: var(--sncf-blue);
+    color: #ffffff;
+}
+
+.board-quick-search {
+    flex: 1;
+    min-width: 190px;
+    max-width: 300px;
+}
+
+.board-quick-input {
+    width: 100%;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 5px 10px;
+    font-family: var(--font-main);
+    font-size: 12px;
+    color: var(--text-primary);
+}
+
+.board-quick-input:focus {
+    outline: none;
+    background: #ffffff;
+    border-color: var(--sncf-blue);
+}
+
+/* Mode Écran de gare / Kiosque plein écran */
+.kiosk-bar {
+    max-width: 1320px;
+    margin: 0 auto 10px auto;
+    background: var(--sncf-navy);
+    color: #ffffff;
+    border-radius: 4px;
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.kiosk-bar[hidden] {
+    display: none !important;
+}
+
+.kiosk-bar-label {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.7px;
+    color: var(--sncf-yellow);
+}
+
+.kiosk-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.kiosk-bar-btn {
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+    padding: 5px 10px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.kiosk-bar-btn.active {
+    background: var(--sncf-blue);
+    border-color: var(--sncf-blue);
+}
+
+.kiosk-exit-btn {
+    background: var(--sncf-red);
+    border-color: var(--sncf-red);
+}
+
+body.kiosk-mode .app-header,
+body.kiosk-mode .action-bar,
+body.kiosk-mode .app-footer,
+body.kiosk-mode #boardFiltersBar {
+    display: none !important;
+}
+
+body.kiosk-mode #boardView {
+    padding: 16px 24px;
+    height: 100vh;
+}
+
+body.kiosk-mode .station-hero,
+body.kiosk-mode .board-tabs-wrapper,
+body.kiosk-mode .board-table-container,
+body.kiosk-mode .kiosk-bar {
+    max-width: 100%;
+}
+
+body.kiosk-mode .station-title {
+    font-size: 32px;
+}
+
+body.kiosk-mode .board-clock {
+    font-size: 32px;
+    padding: 6px 16px;
+}
+
+body.kiosk-mode .sncf-board-table td {
+    padding: 16px 18px;
+    font-size: 17px;
+}
+
+body.kiosk-mode .time-scheduled {
+    font-size: 21px;
+}
+
+body.kiosk-mode .col-dest {
+    font-size: 20px;
+}
+
+body.kiosk-mode .track-box {
+    min-width: 42px;
+    height: 36px;
+    font-size: 18px;
 }
 
 /* Table Téléaffichage CATI */

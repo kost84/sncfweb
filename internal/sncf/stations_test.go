@@ -167,3 +167,28 @@ func TestDefaultRATPAndForeignHubs(t *testing.T) {
 		}
 	}
 }
+
+func TestStationCategoryClassification(t *testing.T) {
+	cases := []struct {
+		name    string
+		uic     string
+		segment string
+		dept    string
+		want    string
+	}{
+		{"Paris - Gare de Lyon", "87686006", "A", "75", "TGV"},
+		{"Valence TGV", "87763029", "A", "26", "TGV"},
+		{"Quimper", "87474007", "A", "29", "TGV"},
+		{"Clermont-Ferrand", "87734004", "A", "63", "INTERCITES"},
+		{"Morlaix", "87474106", "B", "29", "TER"},
+		{"Châteaulin", "87474312", "B", "29", "TER"},
+		{"Saint-Denis", "87271122", "B", "93", "TRANSILIEN"},
+		{"Châtelet - Les Halles", "87758607", "A", "75", "TRANSILIEN"},
+	}
+
+	for _, tc := range cases {
+		if got := classifyStationCategory(tc.name, tc.uic, tc.segment, tc.dept); got != tc.want {
+			t.Errorf("classifyStationCategory(%q, %q, %q, %q) = %q, attendu %q", tc.name, tc.uic, tc.segment, tc.dept, got, tc.want)
+		}
+	}
+}

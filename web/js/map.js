@@ -3,6 +3,29 @@
  * Agent 1 : Cartographie ferroviaire optimisée (France uniquement, Viewport Culling & Animation fluide en direct)
  */
 
+const TRAIN_COLORS = {
+    TGV: '#e11d64',
+    TER: '#0ea5e9',
+    INTERCITES: '#a855f7',
+    TRANSILIEN: '#14b8a6',
+    EUROSTAR: '#facc15',
+    TRAIN: '#94a3b8'
+};
+
+const STATION_COLORS = {
+    TGV: '#e11d64',
+    INTERCITES: '#a855f7',
+    TER: '#0ea5e9',
+    TRANSILIEN: '#14b8a6'
+};
+
+const STATION_LABELS = {
+    TGV: 'Gare TGV',
+    INTERCITES: 'Gare Intercités',
+    TER: 'Gare TER régionale',
+    TRANSILIEN: 'Gare RER / Transilien'
+};
+
 const TrainMap = {
     map: null,
     darkBaseLayer: null,
@@ -15,13 +38,19 @@ const TrainMap = {
     routeLayer: null,
     activeFilter: 'ALL',
     renderEngine: 'canvas', // 'canvas' (Accéléré 60 FPS) | 'dom' (Marqueurs HTML)
+    colorMode: 'type', // 'type' (Catégorie de train) | 'status' (Ponctualité)
+    showStations: true,
     canvasRenderer: null,
     maskRenderer: null,
     isMoving: false,
-    
-    // Données de tous les trains reçus du backend
+
+    // Données de tous les trains reçus du backend et des gares françaises
     allTrains: [],
-    // Marqueurs DOM actuellement affichés dans la zone visible (Viewport Culling)
+    allStations: [],
+    stationsByUIC: new Map(),
+    stationLiveIndex: new Map(),
+    visibleStationMarkers: new Map(),
+    // Marqueurs actuels affichés dans la zone visible (Viewport Culling)
     visibleMarkers: new Map(), // train_number -> L.marker
     selectedTrain: null,
     followingTrain: false,
@@ -215,16 +244,95 @@ const TrainMap = {
         this.cullAndRenderVisibleTrains();
     },
 
+    // Bascule coloration des trains par Type (TGV, TER, Intercités, RER) ou par État (ponctualité)
+    setColorMode(mode) {
+        if (mode !== 'type' && mode !== 'status') return;
+        if (mode === this.colorMode) return;
+        this.colorMode = mode;
+
+        this.trainsLayer.clearLayers();
+        this.visibleMarkers.clear();
+
+        const btnType = document.getElementById('btnColorType');
+        const btnStatus = document.getElementById('btnColorStatus');
+        if (btnType) {
+            btnType.classList.toggle('active', mode === 'type');
+            btnType.setAttribute('aria-pressed', String(mode === 'type'));
+        }
+        if (btnStatus) {
+            btnStatus.classList.toggle('active', mode === 'status');
+            btnStatus.setAttribute('aria-pressed', String(mode === 'status'));
+        }
+
+        this.cullAndRenderVisibleTrains();
+    },
+
+    // Affiche ou masque les points gares cliquables sur la carte
+    toggleStationsLayer() {
+        this.showStations = !this.showStations;
+        const btn = document.getElementById('btnToggleStations');
+        if (btn) {
+            btn.classList.toggle('active', this.showStations);
+            btn.setAttribute('aria-pressed', String(this.showStations));
+        }
+
+        if (!this.showStations) {
+            this.stationsLayer.clearLayers();
+            this.visibleStationMarkers.clear();
+        } else {
+            this.cullAndRenderVisibleStations();
+        }
+    },
+
+    // Calcule la couleur de remplissage et le contour d'un train selon colorMode
+    getTrainMarkerStyle(t, isSelected) {
+        const radius = isSelected ? 8.5 : 5.8;
+        if (this.colorMode === 'type') {
+            const prod = String(t.product || '').toUpperCase();
+            const fillColor = prod === 'OUIGO' ? TRAIN_COLORS.TGV : (TRAIN_COLORS[prod] || TRAIN_COLORS.TRAIN);
+            let strokeColor = '#ffffff';
+            let weight = 1.5;
+            if (isSelected) {
+                strokeColor = '#38bdf8';
+                weight = 3;
+            } else if (t.is_cancelled || t.delay_minutes > 15) {
+                strokeColor = '#ef4444';
+                weight = 2.2;
+            } else if (t.delay_minutes > 3) {
+                strokeColor = '#f59e0b';
+                weight = 2.2;
+            }
+            return { fillColor, strokeColor, weight, radius };
+        }
+
+        let fillColor = '#10b981';
+        if (t.is_cancelled || t.delay_minutes > 15) fillColor = '#ef4444';
+        else if (t.delay_minutes > 3) fillColor = '#f59e0b';
+
+        return {
+            fillColor,
+            strokeColor: isSelected ? '#38bdf8' : '#ffffff',
+            weight: isSelected ? 3 : 1.5,
+            radius
+        };
+    },
+
     bindLayerSwitcherEvents() {
         const btnDark = document.getElementById('btnLayerDark');
         const btnSat = document.getElementById('btnLayerSatellite');
         const btnCanvas = document.getElementById('btnEngineCanvas');
         const btnDOM = document.getElementById('btnEngineDOM');
+        const btnColorType = document.getElementById('btnColorType');
+        const btnColorStatus = document.getElementById('btnColorStatus');
+        const btnToggleStations = document.getElementById('btnToggleStations');
 
         if (btnDark) btnDark.addEventListener('click', () => this.setBaseLayer('dark'));
         if (btnSat) btnSat.addEventListener('click', () => this.setBaseLayer('satellite'));
         if (btnCanvas) btnCanvas.addEventListener('click', () => this.setRenderEngine('canvas'));
         if (btnDOM) btnDOM.addEventListener('click', () => this.setRenderEngine('dom'));
+        if (btnColorType) btnColorType.addEventListener('click', () => this.setColorMode('type'));
+        if (btnColorStatus) btnColorStatus.addEventListener('click', () => this.setColorMode('status'));
+        if (btnToggleStations) btnToggleStations.addEventListener('click', () => this.toggleStationsLayer());
     },
 
     bindEvents() {
@@ -251,16 +359,39 @@ const TrainMap = {
             if (this.cullDebounce) cancelAnimationFrame(this.cullDebounce);
             this.cullDebounce = requestAnimationFrame(() => {
                 this.cullAndRenderVisibleTrains();
+                this.cullAndRenderVisibleStations();
             });
         });
     },
 
-    // Charge les gares françaises majeures (avec filtrage territorial strict et rendu Canvas GPU)
+    hashStationKey(str) {
+        let h = 2166136261;
+        const s = String(str || '');
+        for (let i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+    },
+
+    // Charge l'ensemble des gares françaises (TGV, Intercités, TER régionales et Transilien)
     async loadMajorStations() {
         try {
             let stations = null;
             if (window.LiveSNCF && LiveSNCF.ensureStationsLoaded) {
                 stations = await LiveSNCF.ensureStationsLoaded();
+            }
+
+            if (!stations || stations.length === 0) {
+                try {
+                    const resp = await fetch('data/stations.json');
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        stations = data.stations;
+                    }
+                } catch (e) {
+                    // Repli API serveur
+                }
             }
 
             if (!stations || stations.length === 0) {
@@ -272,16 +403,8 @@ const TrainMap = {
                             stations = data.stations;
                         }
                     } catch (e) {
-                        // Repli
+                        // Repli ignoré
                     }
-                }
-            }
-
-            if (!stations || stations.length === 0) {
-                const resp = await fetch('data/stations.json');
-                if (resp.ok) {
-                    const data = await resp.json();
-                    stations = data.stations;
                 }
             }
 
@@ -291,51 +414,388 @@ const TrainMap = {
                 window.App.allStationsCache = stations;
             }
 
-            // Limiter l'affichage des marqueurs sur carte aux gares majeures (A/B, max 150) pour préserver la fluidité
             const validStations = stations.filter(s =>
                 !s.foreign &&
                 s.lat && s.lon &&
                 this.FRANCE_BOUNDS.contains([s.lat, s.lon]) &&
-                s.name && s.name.length >= 3
+                s.name && s.name.length >= 2
             );
-            const majorStations = validStations.filter(s => s.segment === 'A' || s.segment === 'B');
-            const displayStations = (majorStations.length > 0 ? majorStations : validStations).slice(0, 150);
 
-            displayStations.forEach(s => {
-                const isMajor = s.segment === 'A';
-                const radius = isMajor ? 4.5 : 2.5;
-                const color = isMajor ? '#cbd5e1' : '#64748b';
-
-                const marker = L.circleMarker([s.lat, s.lon], {
-                    renderer: this.canvasRenderer,
-                    radius: radius,
-                    fillColor: color,
-                    color: '#0f172a',
-                    weight: 1.5,
-                    opacity: 1,
-                    fillOpacity: 0.85
+            this.stationsByUIC.clear();
+            this.allStations = validStations.map(s => {
+                const baseCat = s.category || (s.segment === 'A' ? 'TGV' : 'TER');
+                const uicKeys = [];
+                if (s.uic) uicKeys.push(String(s.uic).trim());
+                if (s.query_uic) {
+                    String(s.query_uic).split(',').forEach(part => {
+                        const clean = part.trim();
+                        if (clean && !uicKeys.includes(clean)) uicKeys.push(clean);
+                    });
+                }
+                const entry = {
+                    ...s,
+                    _baseCategory: baseCat,
+                    _category: baseCat,
+                    _active: false,
+                    _liveProducts: new Set(),
+                    _uicKeys: uicKeys,
+                    _hash: this.hashStationKey(s.uic || s.name)
+                };
+                uicKeys.forEach(k => {
+                    if (!this.stationsByUIC.has(k)) {
+                        this.stationsByUIC.set(k, entry);
+                    }
                 });
-
-                const popupEl = document.createElement('div');
-                const titleEl = document.createElement('div');
-                titleEl.className = 'popup-station-title';
-                titleEl.textContent = s.name || '';
-                const metaEl = document.createElement('div');
-                metaEl.className = 'popup-station-meta';
-                metaEl.textContent = `Gare SNCF \u2022 UIC: ${s.uic || ''}`;
-                const btnEl = document.createElement('button');
-                btnEl.className = 'popup-btn-link';
-                btnEl.type = 'button';
-                btnEl.textContent = 'Voir les d\u00e9parts & arriv\u00e9es \u2192';
-                btnEl.addEventListener('click', () => {
-                    window.App.selectStation(s.query_uic || s.uic, s.name, s.lat, s.lon);
-                });
-                popupEl.append(titleEl, metaEl, btnEl);
-                marker.bindPopup(popupEl);
-                this.stationsLayer.addLayer(marker);
+                return entry;
             });
+
+            if (this.allTrains && this.allTrains.length > 0) {
+                this.refreshStationsFromLiveTrains(this.allTrains);
+            } else {
+                this.cullAndRenderVisibleStations();
+            }
         } catch (err) {
             console.error('Erreur chargement des gares:', err);
+        }
+    },
+
+    // Identifie les gares activement desservies en temps réel et affine leur catégorie
+    refreshStationsFromLiveTrains(trains) {
+        if (!this.allStations || this.allStations.length === 0) return;
+
+        this.stationLiveIndex.clear();
+        const addHit = (uic, prod) => {
+            const clean = String(uic || '').trim().split(',')[0].trim();
+            if (!clean) return;
+            let set = this.stationLiveIndex.get(clean);
+            if (!set) {
+                set = new Set();
+                this.stationLiveIndex.set(clean, set);
+            }
+            if (prod) set.add(String(prod).toUpperCase());
+        };
+
+        (trains || []).forEach(t => {
+            if (!t || t.is_cancelled) return;
+            const prod = t.product || 'TRAIN';
+            addHit(t.origin_uic, prod);
+            addHit(t.dest_uic, prod);
+            if (Array.isArray(t.stops)) {
+                t.stops.forEach(st => addHit(st.uic, prod));
+            }
+        });
+
+        let changed = false;
+        this.allStations.forEach(s => {
+            const agg = new Set();
+            for (const k of s._uicKeys) {
+                const hits = this.stationLiveIndex.get(k);
+                if (hits) hits.forEach(p => agg.add(p));
+            }
+            const nextActive = agg.size > 0;
+            let nextCat = s._baseCategory;
+            if (nextActive) {
+                if (s._baseCategory === 'TGV' || agg.has('TGV') || agg.has('OUIGO') || agg.has('EUROSTAR')) {
+                    nextCat = 'TGV';
+                } else if (agg.has('INTERCITES') || s._baseCategory === 'INTERCITES') {
+                    nextCat = 'INTERCITES';
+                } else if (agg.has('TER')) {
+                    nextCat = 'TER';
+                } else if (agg.has('TRANSILIEN')) {
+                    nextCat = 'TRANSILIEN';
+                }
+            }
+            if (s._active !== nextActive || s._category !== nextCat) {
+                changed = true;
+            }
+            s._active = nextActive;
+            s._liveProducts = agg;
+            s._category = nextCat;
+        });
+
+        if (changed) {
+            for (const [key, marker] of this.visibleStationMarkers.entries()) {
+                if (!marker.isPopupOpen()) {
+                    this.stationsLayer.removeLayer(marker);
+                    this.visibleStationMarkers.delete(key);
+                } else {
+                    const cat = (marker.stationData && marker.stationData._category) || 'TER';
+                    marker.setStyle({
+                        color: STATION_COLORS[cat] || STATION_COLORS.TER,
+                        weight: marker.stationData && marker.stationData._active ? 2.2 : 1.5,
+                        opacity: marker.stationData && marker.stationData._active ? 1.0 : 0.65
+                    });
+                }
+            }
+        }
+        this.cullAndRenderVisibleStations();
+    },
+
+    stationMatchesFilter(s) {
+        if (!this.activeFilter || this.activeFilter === 'ALL') return true;
+        if (this.activeFilter === 'TGV') {
+            return s._category === 'TGV' || s._liveProducts.has('TGV') || s._liveProducts.has('OUIGO') || s._liveProducts.has('EUROSTAR');
+        }
+        return s._category === this.activeFilter || s._liveProducts.has(this.activeFilter);
+    },
+
+    // Rendu progressif des points gares selon le zoom sur l'unique Canvas renderer
+    cullAndRenderVisibleStations() {
+        if (!this.map || !this.showStations || !this.allStations || this.allStations.length === 0) return;
+
+        const zoom = this.map.getZoom();
+        const pad = zoom >= 12 ? 0.5 : (zoom >= 9 ? 0.35 : 0.15);
+        const visibleBounds = this.map.getBounds().pad(pad);
+        const maxStations = zoom <= 6 ? 240 : (zoom <= 8 ? 450 : 750);
+
+        const candidates = [];
+        for (const s of this.allStations) {
+            if (!visibleBounds.contains([s.lat, s.lon])) continue;
+            if (!this.stationMatchesFilter(s)) continue;
+            if (zoom <= 6 && !s._active && s._category !== 'TGV' && s._category !== 'INTERCITES' && s.segment !== 'A') {
+                continue;
+            }
+            candidates.push(s);
+        }
+
+        if (candidates.length > maxStations) {
+            const tierScore = (s) => {
+                if (s._category === 'TGV' || s.segment === 'A') return 0;
+                if (s._category === 'INTERCITES') return 1;
+                if (s._active && s._category === 'TER') return 2;
+                if (s._active && s._category === 'TRANSILIEN') return 3;
+                if (s._active || s.segment === 'B') return 4;
+                return 5;
+            };
+            candidates.sort((a, b) => (tierScore(a) - tierScore(b)) || (a._hash - b._hash));
+            candidates.length = maxStations;
+        }
+
+        const toKeep = new Set();
+        for (const s of candidates) {
+            const key = String(s.uic);
+            toKeep.add(key);
+
+            const cat = s._category || 'TER';
+            const stationColor = STATION_COLORS[cat] || STATION_COLORS.TER;
+            let radius = zoom >= 9 ? 4.8 : 3.8;
+            if (cat === 'TGV') radius = zoom >= 9 ? 6.5 : 5.5;
+            else if (cat === 'INTERCITES') radius = zoom >= 9 ? 5.8 : 4.8;
+            const weight = s._active ? 2.2 : 1.5;
+            const opacity = s._active ? 1.0 : 0.65;
+
+            let marker = this.visibleStationMarkers.get(key);
+            if (!marker) {
+                marker = L.circleMarker([s.lat, s.lon], {
+                    renderer: this.canvasRenderer,
+                    radius,
+                    fillColor: '#0c1b33',
+                    color: stationColor,
+                    weight,
+                    opacity,
+                    fillOpacity: 0.92
+                });
+                marker.stationData = s;
+                marker.on('click', () => this.openStationLivePopup(marker.stationData, marker));
+                this.stationsLayer.addLayer(marker);
+                this.visibleStationMarkers.set(key, marker);
+            } else {
+                marker.stationData = s;
+                marker.setStyle({
+                    radius,
+                    color: stationColor,
+                    weight,
+                    opacity
+                });
+            }
+        }
+
+        for (const [key, marker] of this.visibleStationMarkers.entries()) {
+            if (marker.isPopupOpen()) continue;
+            if (!toKeep.has(key)) {
+                this.stationsLayer.removeLayer(marker);
+                this.visibleStationMarkers.delete(key);
+            }
+        }
+    },
+
+    // Popup DOM sécurisée affichant les 5 prochains départs temps réel d'un point gare
+    async openStationLivePopup(s, marker) {
+        const cat = s._category || 'TER';
+        const catLabel = STATION_LABELS[cat] || 'Gare SNCF';
+        const queryUIC = s.query_uic || s.uic;
+
+        const popupEl = document.createElement('div');
+        popupEl.className = 'station-live-popup';
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'popup-station-title';
+        titleEl.textContent = s.name || '';
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'popup-station-meta';
+        metaEl.textContent = `Gare SNCF \u2022 UIC: ${s.uic || ''}`;
+
+        const badgesEl = document.createElement('div');
+        badgesEl.className = 'station-popup-badges';
+        const catBadge = document.createElement('span');
+        catBadge.className = `station-cat-badge cat-${String(cat).toLowerCase()}`;
+        catBadge.textContent = catLabel;
+        badgesEl.appendChild(catBadge);
+
+        if (s._active) {
+            const activeBadge = document.createElement('span');
+            activeBadge.className = 'station-active-badge';
+            activeBadge.textContent = 'En fonctionnement';
+            badgesEl.appendChild(activeBadge);
+        }
+
+        const boardBox = document.createElement('div');
+        boardBox.className = 'station-popup-board';
+        const loadingEl = document.createElement('div');
+        loadingEl.className = 'station-popup-loading';
+        loadingEl.textContent = 'Chargement des prochains départs...';
+        boardBox.appendChild(loadingEl);
+
+        const actionsEl = document.createElement('div');
+        actionsEl.className = 'station-popup-actions';
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'popup-btn-link';
+        openBtn.textContent = 'Ouvrir le panneau complet \u2192';
+        openBtn.addEventListener('click', () => {
+            if (window.App && App.selectStation) {
+                App.selectStation(queryUIC, s.name, s.lat, s.lon);
+            }
+        });
+
+        const favBtn = document.createElement('button');
+        favBtn.type = 'button';
+        favBtn.className = 'fav-star-btn';
+        const syncFavState = () => {
+            const isFav = !!(window.App && App.isFavorite && App.isFavorite(queryUIC));
+            favBtn.classList.toggle('active', isFav);
+            favBtn.textContent = isFav ? '\u2605' : '\u2606';
+            favBtn.setAttribute('aria-pressed', String(isFav));
+            favBtn.title = isFav ? 'Retirer des favoris' : 'Ajouter aux favoris';
+        };
+        syncFavState();
+        favBtn.addEventListener('click', () => {
+            if (window.App && App.toggleFavorite) {
+                App.toggleFavorite(queryUIC, s.name, s.lat, s.lon);
+                syncFavState();
+            }
+        });
+
+        actionsEl.append(openBtn, favBtn);
+        popupEl.append(titleEl, metaEl, badgesEl, boardBox, actionsEl);
+        marker.bindPopup(popupEl, { maxWidth: 320, minWidth: 260 }).openPopup();
+
+        try {
+            let data = null;
+            const resolvedUIC = (window.LiveSNCF && LiveSNCF.resolveQueryUIC)
+                ? LiveSNCF.resolveQueryUIC(queryUIC)
+                : queryUIC;
+            const cleanUIC = (resolvedUIC && resolvedUIC.length <= 64) ? resolvedUIC : String(s.uic || '');
+            const safePathUIC = String(cleanUIC).split(',').map(part => encodeURIComponent(part.trim())).filter(Boolean).join(',');
+            const tryBackend = !window.App || (!window.App.isStaticHost && window.App.backendAvailable);
+
+            if (tryBackend && safePathUIC) {
+                try {
+                    const resp = await fetch(`/api/stations/${safePathUIC}/timetable`, { cache: 'no-store' });
+                    if (resp.ok) {
+                        data = await resp.json();
+                    } else if (resp.status === 404 && window.App) {
+                        window.App.backendAvailable = false;
+                    }
+                } catch (e) {
+                    // Repli direct LiveSNCF
+                }
+            }
+
+            if (!data && window.LiveSNCF) {
+                data = await LiveSNCF.fetchStationTimetable(resolvedUIC || s.uic, s.name);
+            }
+
+            if (!boardBox.isConnected) return;
+            boardBox.innerHTML = '';
+
+            const departures = data && Array.isArray(data.departures) ? data.departures.slice(0, 5) : [];
+            if (departures.length === 0) {
+                const emptyEl = document.createElement('div');
+                emptyEl.className = 'station-popup-empty';
+                emptyEl.textContent = 'Aucun départ imminent.';
+                boardBox.appendChild(emptyEl);
+                return;
+            }
+
+            departures.forEach(p => {
+                const row = document.createElement('div');
+                row.className = 'station-popup-row';
+
+                const timeEl = document.createElement('span');
+                timeEl.className = 'sp-time';
+                const delayMin = Number(p.delay_minutes) || 0;
+                timeEl.textContent = delayMin > 0 && p.estimated_time ? p.estimated_time : (p.scheduled_time || '--:--');
+                row.appendChild(timeEl);
+
+                const trainNum = String(p.train_number || '');
+                if (trainNum && this.hasTrain(trainNum)) {
+                    const tBtn = document.createElement('button');
+                    tBtn.type = 'button';
+                    tBtn.className = 'sp-train-btn';
+                    tBtn.textContent = trainNum;
+                    tBtn.title = `Suivre le train ${trainNum} sur la carte`;
+                    tBtn.addEventListener('click', () => {
+                        if (this.map) this.map.closePopup();
+                        this.focusTrainByNumber(trainNum);
+                    });
+                    row.appendChild(tBtn);
+                } else if (trainNum) {
+                    const tSpan = document.createElement('span');
+                    tSpan.className = 'sp-train-btn';
+                    tSpan.textContent = trainNum;
+                    row.appendChild(tSpan);
+                }
+
+                const destEl = document.createElement('span');
+                destEl.className = 'sp-dest';
+                destEl.textContent = p.dest_name || `Gare ${p.dest_uic || ''}`;
+                destEl.title = destEl.textContent;
+                row.appendChild(destEl);
+
+                if (p.track) {
+                    const trackEl = document.createElement('span');
+                    trackEl.className = 'sp-track';
+                    trackEl.textContent = `V.${p.track}`;
+                    row.appendChild(trackEl);
+                }
+
+                if (p.status === 'CANCELLED') {
+                    const cancelEl = document.createElement('span');
+                    cancelEl.className = 'sp-delay is-cancelled';
+                    cancelEl.textContent = 'Suppr.';
+                    row.appendChild(cancelEl);
+                } else if (delayMin > 0) {
+                    const delayEl = document.createElement('span');
+                    delayEl.className = 'sp-delay';
+                    const dStr = (window.LiveSNCF && LiveSNCF.formatDelayMinutes)
+                        ? LiveSNCF.formatDelayMinutes(delayMin)
+                        : `${delayMin}m`;
+                    delayEl.textContent = `+${dStr}`;
+                    row.appendChild(delayEl);
+                }
+
+                boardBox.appendChild(row);
+            });
+        } catch (err) {
+            if (!boardBox.isConnected) return;
+            boardBox.innerHTML = '';
+            const errEl = document.createElement('div');
+            errEl.className = 'station-popup-empty';
+            errEl.textContent = 'Horaires temps réel momentanément indisponibles.';
+            boardBox.appendChild(errEl);
         }
     },
 
@@ -414,8 +874,19 @@ const TrainMap = {
             Boards.renderTable();
         }
 
+        // Mettre à jour le statut actif et la catégorie des gares à partir des trains en circulation
+        this.refreshStationsFromLiveTrains(this.allTrains);
+
         // Mettre à jour l'affichage sur la zone visible actuelle
         this.cullAndRenderVisibleTrains();
+
+        // Appliquer un éventuel deep-link ?train=xxx ou /train/xxx en attente
+        if (window.App && window.App.pendingTrainFocus) {
+            const target = window.App.pendingTrainFocus;
+            if (this.focusTrainByNumber(target)) {
+                window.App.pendingTrainFocus = null;
+            }
+        }
     },
 
     // Optimisation Viewport Culling : n'instancie des marqueurs DOM que pour les trains visibles à l'écran
@@ -465,20 +936,17 @@ const TrainMap = {
             const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
             toKeep.add(t.train_number);
 
+            const style = this.getTrainMarkerStyle(t, isSelected);
             let marker = this.visibleMarkers.get(t.train_number);
             if (!marker) {
-                let statusColor = '#10b981';
-                if (t.is_cancelled || t.delay_minutes > 15) statusColor = '#ef4444';
-                else if (t.delay_minutes > 3) statusColor = '#f59e0b';
-
                 if (this.renderEngine === 'canvas') {
                     // Moteur matériel Canvas 2D (Dessin GPU direct sans impact sur le DOM)
                     marker = L.circleMarker([t.current_lat, t.current_lon], {
                         renderer: this.canvasRenderer,
-                        radius: isSelected ? 8 : 5.5,
-                        fillColor: statusColor,
-                        color: isSelected ? '#38bdf8' : '#ffffff',
-                        weight: isSelected ? 3 : 1.5,
+                        radius: style.radius,
+                        fillColor: style.fillColor,
+                        color: style.strokeColor,
+                        weight: style.weight,
                         opacity: 1,
                         fillOpacity: 0.95
                     });
@@ -488,7 +956,7 @@ const TrainMap = {
                     const safeBearing = Number(t.bearing) || 0;
                     const iconHtml = `
                         <div class="train-pin-wrapper" id="pin-${safeNum}" style="transform: rotate(${safeBearing}deg);" title="Train ${safeNum}">
-                            <div class="train-pin" style="background-color: ${statusColor};">
+                            <div class="train-pin" style="background-color: ${style.fillColor}; border-color: ${style.strokeColor};">
                                 <svg viewBox="0 0 24 24" width="9" height="9" fill="#ffffff" aria-hidden="true">
                                     <polygon points="12,3 20,20 12,16 4,20"/>
                                 </svg>
@@ -516,20 +984,21 @@ const TrainMap = {
                 marker.trainData = t;
 
                 if (this.renderEngine === 'canvas') {
-                    let statusColor = '#10b981';
-                    if (t.is_cancelled || t.delay_minutes > 15) statusColor = '#ef4444';
-                    else if (t.delay_minutes > 3) statusColor = '#f59e0b';
-
                     marker.setStyle({
-                        radius: isSelected ? 8 : 5.5,
-                        fillColor: statusColor,
-                        color: isSelected ? '#38bdf8' : '#ffffff',
-                        weight: isSelected ? 3 : 1.5
+                        radius: style.radius,
+                        fillColor: style.fillColor,
+                        color: style.strokeColor,
+                        weight: style.weight
                     });
                 } else {
                     const pin = document.getElementById(`pin-${t.train_number}`);
                     if (pin) {
                         pin.style.transform = `rotate(${t.bearing}deg)`;
+                        const pinDot = pin.querySelector('.train-pin');
+                        if (pinDot) {
+                            pinDot.style.backgroundColor = style.fillColor;
+                            pinDot.style.borderColor = style.strokeColor;
+                        }
                     }
                 }
             }
@@ -659,6 +1128,10 @@ const TrainMap = {
         // Assurer que le marqueur du train sélectionné est rendu
         this.cullAndRenderVisibleTrains();
 
+        if (window.App && App.syncURL) {
+            App.syncURL({ train: t.train_number });
+        }
+
         const targetZoom = Math.max(this.map.getZoom(), 12);
         this.map.flyTo([t.current_lat, t.current_lon], targetZoom, { animate: true, duration: 0.7 });
     },
@@ -787,11 +1260,14 @@ const TrainMap = {
                 <span class="drawer-status ${statusClass}">${safeStatusText}</span>
             </div>
 
-            <!-- Bouton interactif de suivi caméra -->
-            <button id="btnToggleFollow" class="btn-toggle-follow ${this.followingTrain ? 'active' : ''}">
-                <span class="follow-dot ${this.followingTrain ? 'active' : ''}"></span>
-                <span>${this.followingTrain ? 'Suivi Caméra Actif' : 'Suivre ce train'}</span>
-            </button>
+            <div class="drawer-actions-row">
+                <!-- Bouton interactif de suivi caméra -->
+                <button id="btnToggleFollow" class="btn-toggle-follow ${this.followingTrain ? 'active' : ''}">
+                    <span class="follow-dot ${this.followingTrain ? 'active' : ''}"></span>
+                    <span>${this.followingTrain ? 'Suivi Caméra Actif' : 'Suivre ce train'}</span>
+                </button>
+                <button id="btnShareTrain" type="button" class="btn-share-train" title="Copier le lien direct vers ce train">Copier le lien</button>
+            </div>
 
             <div class="train-route-display">
                 <div class="route-stop">
@@ -849,6 +1325,15 @@ const TrainMap = {
             });
         }
 
+        const btnShare = document.getElementById('btnShareTrain');
+        if (btnShare) {
+            btnShare.addEventListener('click', () => {
+                if (window.App && App.copyShareLink) {
+                    App.copyShareLink({ train: t.train_number }, btnShare);
+                }
+            });
+        }
+
         drawer.style.display = 'flex';
     },
 
@@ -871,11 +1356,15 @@ const TrainMap = {
         this.setFollowState(false);
         this.selectedTrain = null;
         this.routeLayer.clearLayers();
+        if (window.App && App.currentView === 'map' && App.syncURL) {
+            App.syncURL({});
+        }
     },
 
     setFilter(productType) {
         this.activeFilter = productType;
         this.cullAndRenderVisibleTrains();
+        this.cullAndRenderVisibleStations();
     },
 
     findTrainByNumber(num) {

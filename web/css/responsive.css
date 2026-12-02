@@ -69,7 +69,30 @@
         min-width: 0;
     }
 
-    .nav-btn, .action-btn {
+    .view-switch {
+        max-width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .view-switch::-webkit-scrollbar {
+        display: none;
+    }
+
+    .nav-btn {
+        padding: 5px 7px;
+        font-size: 11px;
+        gap: 4px;
+        white-space: nowrap;
+    }
+
+    .nav-btn svg {
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+    }
+
+    .action-btn {
         padding: 5px 9px;
         font-size: 12px;
     }
@@ -253,8 +276,9 @@
     }
 
     .switcher-btn {
-        padding: 5px 8px;
+        padding: 4px 7px;
         font-size: 11px;
+        gap: 4px;
     }
 
     .map-legend {
@@ -279,6 +303,28 @@
 
     .app-footer .footer-right {
         display: none;
+    }
+
+    #disruptionsView {
+        padding: 10px 12px;
+    }
+
+    .disruptions-kpi-grid {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .disruptions-panels-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .board-filters-bar {
+        padding: 6px 8px;
+        gap: 6px;
+    }
+
+    .board-quick-search {
+        min-width: 100%;
+        max-width: 100%;
     }
 }
 

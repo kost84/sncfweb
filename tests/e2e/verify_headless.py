@@ -348,6 +348,74 @@ def main():
         assert sat_ok["isEsri"] and sat_ok["c1"] and sat_ok["c2"], f"Satellite / légende KO: {sat_ok}"
         print("[E2E] OK Satellite Esri + Légende repliable")
 
+        # Assertion 3b : Couleurs par type de train (défaut) + bascule État + Points gares régionales cliquables + 1 canvas overlay
+        wait_js(cdp, "window.TrainMap && window.TrainMap.allStations && window.TrainMap.allStations.length > 2000 && window.TrainMap.visibleStationMarkers && window.TrainMap.visibleStationMarkers.size > 50", timeout=20, desc="Stations > 2000 et marqueurs gares visibles")
+        map_v21 = cdp.eval_js("""(() => {
+            const initColor = window.TrainMap.colorMode;
+            document.getElementById('btnColorStatus').click();
+            const statusMode = window.TrainMap.colorMode;
+            document.getElementById('btnColorType').click();
+            const typeMode = window.TrainMap.colorMode;
+
+            document.getElementById('btnToggleStations').click();
+            const hiddenCount = window.TrainMap.stationsLayer.getLayers().length;
+            document.getElementById('btnToggleStations').click();
+
+            window.TrainMap.map.setView([48.1, -1.7], 9, { animate: false });
+            window.TrainMap.cullAndRenderVisibleStations();
+            const markers = Array.from(window.TrainMap.visibleStationMarkers.values());
+            const terCount = markers.filter(m => m.stationData && m.stationData._category === 'TER').length;
+            const sample = markers.find(m => m.stationData && m.stationData._active) || markers[0];
+            if (sample) sample.fire('click');
+            const popupVis = !!document.querySelector('.station-live-popup .station-cat-badge') && !!document.querySelector('.station-live-popup .station-popup-board');
+            if (window.TrainMap.map) window.TrainMap.map.closePopup();
+            const overlayCanvases = document.querySelectorAll('.leaflet-overlay-pane canvas').length;
+            window.TrainMap.map.setView([46.603354, 2.388334], 6, { animate: false });
+            return { initColor, statusMode, typeMode, hiddenCount, totalStations: window.TrainMap.allStations.length, visCount: markers.length, terCount, popupVis, overlayCanvases };
+        })()""")
+        assert map_v21["initColor"] == "type" and map_v21["statusMode"] == "status" and map_v21["typeMode"] == "type", f"ColorMode KO: {map_v21}"
+        assert map_v21["hiddenCount"] == 0 and map_v21["totalStations"] > 2000 and map_v21["terCount"] > 0, f"Stations régionales KO: {map_v21}"
+        assert map_v21["popupVis"] and map_v21["overlayCanvases"] == 1, f"Popup gare / canvas KO: {map_v21}"
+        print(f"[E2E] OK Couleur par type, {map_v21['totalStations']} gares ({map_v21['terCount']} TER visibles zoom 9), popup gare & 1 canvas overlay")
+
+        # Assertion 3c : 3e vue Perturbations + Filtres panneau de gare + Mode Kiosque & Escape
+        v21_views = cdp.eval_js("""(() => {
+            document.getElementById('btnViewDisruptions').click();
+            const disrActive = document.getElementById('disruptionsView').classList.contains('active');
+            const disrPunct = document.getElementById('disrPunctuality').textContent.trim();
+            document.querySelector('.disr-severity-chip[data-severity="delay15"]').click();
+            const sevFiltered = window.Disruptions.severityFilter;
+            document.querySelector('.disr-severity-chip[data-severity="all"]').click();
+
+            document.getElementById('btnViewBoard').click();
+            document.querySelector('.board-filter-chip[data-board-type="TER"]').click();
+            const bType = window.Boards.filterType;
+            const qInput = document.getElementById('boardQuickFilter');
+            qInput.value = 'zzz_introuvable_xyz';
+            qInput.dispatchEvent(new Event('input', { bubbles: true }));
+            const hasReset = !!document.querySelector('#boardTableBody .btn-reset-board-filters');
+            if (hasReset) document.querySelector('#boardTableBody .btn-reset-board-filters').click();
+
+            document.getElementById('btnKioskMode').click();
+            const kioskOn = document.body.classList.contains('kiosk-mode') && !document.getElementById('kioskBar').hidden;
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            const kioskOff = !document.body.classList.contains('kiosk-mode');
+            return { disrActive, disrPunct, sevFiltered, bType, hasReset, qAfterReset: qInput.value, kioskOn, kioskOff };
+        })()""")
+        assert v21_views["disrActive"] and "%" in v21_views["disrPunct"] and v21_views["sevFiltered"] == "delay15", f"Vue Perturbations KO: {v21_views}"
+        assert v21_views["bType"] == "TER" and v21_views["hasReset"] and v21_views["qAfterReset"] == "", f"Filtres panneau de gare KO: {v21_views}"
+        assert v21_views["kioskOn"] and v21_views["kioskOff"], f"Mode Kiosque / Escape KO: {v21_views}"
+        print("[E2E] OK Vue Perturbations, filtres panneau de gare & Mode Kiosque")
+
+        # Assertion 3d : Deep-linking /?gare=87723197 et /?vue=perturbations
+        cdp.call("Page.navigate", {"url": f"{base_url}/?gare=87723197"})
+        wait_js(cdp, "Boolean(window.location.search.includes('87723197') && document.getElementById('boardView') && document.getElementById('boardView').classList.contains('active') && document.getElementById('boardStationName').textContent.includes('Lyon'))", timeout=15, desc="Deep-link ?gare=87723197")
+        cdp.call("Page.navigate", {"url": f"{base_url}/?vue=perturbations"})
+        wait_js(cdp, "Boolean(window.location.search.includes('perturbations') && document.getElementById('disruptionsView') && document.getElementById('disruptionsView').classList.contains('active'))", timeout=15, desc="Deep-link ?vue=perturbations")
+        cdp.call("Page.navigate", {"url": f"{base_url}/"})
+        wait_js(cdp, "Boolean(window.location.search === '' && document.readyState === 'complete' && window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0)", timeout=20, desc="Retour accueil après deep-link")
+        print("[E2E] OK Deep-linking ?gare= & ?vue=perturbations")
+
         # Assertion 4 : Favoris + persistance localStorage
         cdp.eval_js("""(() => {
             document.getElementById('btnViewBoard').click();
@@ -377,10 +445,10 @@ def main():
         assert on_state is True, "Bannière hors ligne non masquée au retour réseau"
         print("[E2E] OK Indicateur hors ligne / retour en ligne")
 
-        # Assertion 6 : Mobile 375x812 (Carte sans chevauchement légende/attribution + Panneau sans débordement table/refresh)
+        # Assertion 6 : Mobile 375x812 (Carte + Panneau + Perturbations sans débordement ni chevauchement)
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 812, "deviceScaleFactor": 2, "mobile": True})
-        cdp.call("Page.reload", {"ignoreCache": True})
-        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0)", timeout=20, desc="Reload mobile 375x812")
+        cdp.call("Page.navigate", {"url": f"{base_url}/"})
+        wait_js(cdp, "Boolean(window.location.search === '' && document.readyState === 'complete' && window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0)", timeout=20, desc="Navigation mobile 375x812")
         time.sleep(0.3)
         mob = cdp.eval_js("""(() => {
             const sw = document.documentElement.scrollWidth;
@@ -394,15 +462,21 @@ def main():
             const legendCollapsed = document.querySelector('.map-legend').classList.contains('legend-mobile-collapsed');
 
             document.getElementById('btnViewBoard').click();
+            const swBoard = document.documentElement.scrollWidth;
             const tbl = document.querySelector('.sncf-board-table').getBoundingClientRect();
             const ref = document.querySelector('.board-refresh-info').getBoundingClientRect();
-            return { sw, cw, overlap, legOverlap, legendCollapsed, tblRight: Math.round(tbl.right), refRight: Math.round(ref.right) };
+
+            document.getElementById('btnViewDisruptions').click();
+            const disrActive = document.getElementById('disruptionsView').classList.contains('active');
+            const swDisr = document.documentElement.scrollWidth;
+            return { sw, cw, swBoard, swDisr, disrActive, overlap, legOverlap, legendCollapsed, tblRight: Math.round(tbl.right), refRight: Math.round(ref.right) };
         })()""")
         assert mob["sw"] <= mob["cw"] and not mob["overlap"], f"Mobile 375x812 carte KO: {mob}"
         assert mob["legendCollapsed"] and not mob["legOverlap"], f"Mobile 375x812 légende/attribution KO: {mob}"
-        assert mob["tblRight"] <= 375 and mob["refRight"] <= 375, f"Mobile 375x812 panneau rogné: {mob}"
+        assert mob["swBoard"] <= mob["cw"] and mob["tblRight"] <= 375 and mob["refRight"] <= 375, f"Mobile 375x812 panneau rogné: {mob}"
+        assert mob["disrActive"] and mob["swDisr"] <= mob["cw"], f"Mobile 375x812 vue Perturbations KO: {mob}"
         cdp.call("Emulation.clearDeviceMetricsOverride")
-        print(f"[E2E] OK Viewport mobile 375x812 (légende repliée, 0 chevauchement, table={mob['tblRight']}px)")
+        print(f"[E2E] OK Viewport mobile 375x812 (légende repliée, 0 chevauchement, 3 vues sans débordement)")
 
         # Assertion 7 : Mode statique 100% temps réel (sans {{, sans snapshots, sans mode démo), annuaire complet & gare hors top-60
         with open(os.path.join(WEB_DIR, "index.html"), "r", encoding="utf-8") as f:

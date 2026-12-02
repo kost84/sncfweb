@@ -79,6 +79,214 @@
 .badge-dot.delayed-high { background: #d52b1e; }
 .badge-dot.cancelled { background: #d52b1e; }
 
+.badge-dot.type-tgv { background: #e11d64; }
+.badge-dot.type-ter { background: #0ea5e9; }
+.badge-dot.type-intercites { background: #a855f7; }
+.badge-dot.type-transilien { background: #14b8a6; }
+.badge-dot.type-eurostar { background: #facc15; }
+
+.badge-ring {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #0c1b33;
+    border: 2.5px solid #94a3b8;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.badge-ring.status-delay-ring {
+    background: #ffffff;
+    border-color: #f59e0b;
+    box-shadow: inset 0 0 0 1px #ef4444;
+}
+
+.badge-ring.station-tgv { border-color: #e11d64; }
+.badge-ring.station-intercites { border-color: #a855f7; }
+.badge-ring.station-ter { border-color: #0ea5e9; }
+.badge-ring.station-transilien { border-color: #14b8a6; }
+
+.legend-subnote {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+/* Popup horaires en direct d'un point gare */
+.station-live-popup {
+    min-width: 260px;
+    max-width: 310px;
+}
+
+.station-popup-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 4px 0 8px 0;
+}
+
+.station-cat-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+
+.station-cat-badge.cat-tgv { background: #e11d64; }
+.station-cat-badge.cat-intercites { background: #a855f7; }
+.station-cat-badge.cat-ter { background: #0ea5e9; }
+.station-cat-badge.cat-transilien { background: #0d9488; }
+
+.station-active-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    background: #dcfce7;
+    color: #166534;
+}
+
+.station-popup-board {
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: #002359;
+    color: #ffffff;
+    padding: 6px 8px;
+    margin: 6px 0 8px 0;
+    font-size: 12px;
+}
+
+.station-popup-loading,
+.station-popup-empty {
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 11px;
+    padding: 4px 2px;
+    text-align: center;
+}
+
+.station-popup-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.station-popup-row:last-child {
+    border-bottom: none;
+}
+
+.sp-time {
+    font-weight: 800;
+    color: #ffd400;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.sp-train-btn {
+    background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 2px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.sp-train-btn:hover {
+    background: #ffd400;
+    color: #0c1b33;
+}
+
+.sp-dest {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.sp-track {
+    background: #ffffff;
+    color: #0c1b33;
+    font-weight: 800;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.sp-delay {
+    background: #ffb612;
+    color: #111827;
+    font-weight: 800;
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.sp-delay.is-cancelled {
+    background: #d52b1e;
+    color: #ffffff;
+}
+
+.station-popup-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.station-popup-actions .popup-btn-link {
+    margin-top: 0;
+    flex: 1;
+    text-align: center;
+}
+
+.drawer-actions-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    margin-bottom: 12px;
+}
+
+.drawer-actions-row .btn-toggle-follow {
+    margin: 0;
+    flex: 1;
+}
+
+.btn-share-train {
+    padding: 8px 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--sncf-navy);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn-share-train:hover {
+    background: #e6f3fb;
+    border-color: var(--sncf-blue);
+}
+
+.btn-share-train.copied {
+    background: #dcfce7;
+    border-color: #16a34a;
+    color: #166534;
+}
+
 /* Conteneur empilé en haut à gauche : évite tout chevauchement */
 .map-top-left-controls {
     position: absolute;

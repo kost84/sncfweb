@@ -85,6 +85,92 @@ test.describe('VOIE WEB E2E', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
+  test('code couleur trains par type, points gares régionales cliquables et 1 seul canvas overlay', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() =>
+      window.TrainMap &&
+      window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0 &&
+      window.TrainMap.allStations && window.TrainMap.allStations.length > 2000 &&
+      window.TrainMap.visibleStationMarkers && window.TrainMap.visibleStationMarkers.size > 50,
+      { timeout: 20000 }
+    );
+
+    const initColor = await page.evaluate(() => window.TrainMap.colorMode);
+    expect(initColor).toBe('type');
+    await expect(page.locator('#btnColorType')).toHaveAttribute('aria-pressed', 'true');
+
+    await page.click('#btnColorStatus');
+    await expect(page.locator('#btnColorStatus')).toHaveAttribute('aria-pressed', 'true');
+    expect(await page.evaluate(() => window.TrainMap.colorMode)).toBe('status');
+
+    await page.click('#btnColorType');
+    expect(await page.evaluate(() => window.TrainMap.colorMode)).toBe('type');
+
+    await page.click('#btnToggleStations');
+    await expect(page.locator('#btnToggleStations')).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => window.TrainMap.stationsLayer.getLayers().length)).toBe(0);
+    await page.click('#btnToggleStations');
+    await expect(page.locator('#btnToggleStations')).toHaveAttribute('aria-pressed', 'true');
+
+    // Zoom sur une zone régionale et vérifier présence de gares TER + popup temps réel
+    const regionalCheck = await page.evaluate(() => {
+      window.TrainMap.map.setView([48.1, -1.7], 9, { animate: false });
+      window.TrainMap.cullAndRenderVisibleStations();
+      const markers = Array.from(window.TrainMap.visibleStationMarkers.values());
+      const terCount = markers.filter(m => m.stationData && m.stationData._category === 'TER').length;
+      const sample = markers.find(m => m.stationData && m.stationData._active) || markers[0];
+      if (sample) sample.fire('click');
+      return {
+        totalVisible: markers.length,
+        terCount,
+        overlayCanvases: document.querySelectorAll('.leaflet-overlay-pane canvas').length
+      };
+    });
+    expect(regionalCheck.totalVisible).toBeGreaterThan(20);
+    expect(regionalCheck.terCount).toBeGreaterThan(0);
+    expect(regionalCheck.overlayCanvases).toBe(1);
+    await expect(page.locator('.station-live-popup')).toBeVisible();
+    await expect(page.locator('.station-live-popup .station-cat-badge')).toBeVisible();
+    await expect(page.locator('.station-live-popup .station-popup-board')).toBeVisible();
+  });
+
+  test('vue perturbations en direct, filtres panneau de gare, mode kiosque et deep-linking', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0, { timeout: 20000 });
+
+    // 3e vue Perturbations
+    await page.click('#btnViewDisruptions');
+    await expect(page.locator('#disruptionsView')).toHaveClass(/active/);
+    await expect(page.locator('#disrPunctuality')).toContainText('%');
+    await page.click('.disr-severity-chip[data-severity="delay15"]');
+    await expect(page.locator('.disr-severity-chip[data-severity="delay15"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.click('.disr-severity-chip[data-severity="all"]');
+
+    // Filtres du panneau de gare et mode Kiosque
+    await page.click('#btnViewBoard');
+    await page.waitForSelector('#boardSyncTime', { timeout: 10000 });
+    await page.click('.board-filter-chip[data-board-type="TER"]');
+    await expect(page.locator('.board-filter-chip[data-board-type="TER"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.fill('#boardQuickFilter', 'zzz_introuvable_xyz');
+    await expect(page.locator('#boardTableBody')).toContainText('Réinitialiser');
+    await page.click('.btn-reset-board-filters');
+    await expect(page.locator('#boardQuickFilter')).toHaveValue('');
+
+    await page.click('#btnKioskMode');
+    await expect(page.locator('body')).toHaveClass(/kiosk-mode/);
+    await expect(page.locator('#kioskBar')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('body')).not.toHaveClass(/kiosk-mode/);
+
+    // Deep-linking ?gare= et ?vue=perturbations
+    await page.goto('/?gare=87723197', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#boardView')).toHaveClass(/active/);
+    await expect(page.locator('#boardStationName')).toContainText('Lyon');
+
+    await page.goto('/?vue=perturbations', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#disruptionsView')).toHaveClass(/active/);
+  });
+
   test('panneau de gare, favoris persistants et autocomplétion clavier', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.click('#btnViewBoard');
@@ -164,10 +250,15 @@ test.describe('VOIE WEB E2E', () => {
       document.getElementById('btnViewBoard').click();
       const tbl = document.querySelector('.sncf-board-table').getBoundingClientRect();
       const ref = document.querySelector('.board-refresh-info').getBoundingClientRect();
-      return { sw, cw, overlap, legOverlap, tblRight: tbl.right, refRight: ref.right };
+      const swBoard = document.documentElement.scrollWidth;
+      document.getElementById('btnViewDisruptions').click();
+      const swDisr = document.documentElement.scrollWidth;
+      return { sw, cw, swBoard, swDisr, overlap, legOverlap, tblRight: tbl.right, refRight: ref.right };
     });
 
     expect(metrics.sw).toBeLessThanOrEqual(metrics.cw);
+    expect(metrics.swBoard).toBeLessThanOrEqual(metrics.cw);
+    expect(metrics.swDisr).toBeLessThanOrEqual(metrics.cw);
     expect(metrics.overlap).toBe(false);
     expect(metrics.legOverlap).toBe(false);
     expect(metrics.tblRight).toBeLessThanOrEqual(375);
