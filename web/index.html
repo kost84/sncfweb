@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://api.trainnomade.fr https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="server-rendered" content="false">
     <meta name="server-timestamp" content="">
@@ -75,7 +75,7 @@
                 </div>
                 <div class="live-pill" id="livePill" role="status" title="Flux temps réel actif">
                     <span class="pulse-dot"></span>
-                    <span id="livePillText">SSE DIRECT</span>
+                    <span id="livePillText">TEMPS RÉEL</span>
                 </div>
             </div>
 
@@ -234,9 +234,9 @@
                     </div>
 
                     <div class="board-clock-wrapper">
-                        <div class="clock-label">Heure locale</div>
+                        <div class="clock-label">Heure de France (Paris)</div>
                         <div class="board-clock" id="liveClock">--:--:--</div>
-                        <div class="sync-status" id="boardSyncTime">Mis à jour à l'instant</div>
+                        <div class="sync-status" id="boardSyncTime">Synchronisation temps réel...</div>
                     </div>
                 </div>
 
@@ -296,6 +296,8 @@
 
     <!-- Scripts de l'application -->
     <script src="js/france_mask.js"></script>
+    <script src="js/rail_corridors.js"></script>
+    <script src="js/live_sncf.js"></script>
     <script src="js/boards.js"></script>
     <script src="js/map.js"></script>
     <script src="js/app.js"></script>

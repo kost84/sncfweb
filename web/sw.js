@@ -7,7 +7,7 @@
  * Tous les chemins sont relatifs (site servi sous /sncfweb/ sur GitHub Pages).
  */
 
-const CACHE_VERSION = 'v1.4.0';
+const CACHE_VERSION = 'v2.0.0-beta';
 const CACHE_NAME = 'voieweb-shell-' + CACHE_VERSION;
 const TILE_CACHE_NAME = 'voieweb-tiles-' + CACHE_VERSION;
 const MAX_TILE_ENTRIES = 300;
@@ -27,9 +27,12 @@ const PRECACHE_ASSETS = [
     './vendor/leaflet/leaflet.css',
     './vendor/leaflet/leaflet.js',
     './js/france_mask.js',
+    './js/rail_corridors.js',
+    './js/live_sncf.js',
     './js/boards.js',
     './js/map.js',
     './js/app.js',
+    './data/stations.json',
     './manifest.json',
     './img/logo.jpg',
     './icons/icon-192.png',
@@ -117,7 +120,8 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(request.url);
 
-    // API et SSE : jamais de cache
+    // API temps réel locale ou distante et SSE : jamais de cache
+    if (url.hostname === 'api.trainnomade.fr') return;
     if (url.origin === self.location.origin && /(^|\/)api\//.test(url.pathname)) return;
     if (request.headers.get('accept') === 'text/event-stream') return;
 

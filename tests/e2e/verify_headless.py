@@ -282,7 +282,7 @@ def main():
         assert not metrics["overlap"], f"Chevauchement détecté entre switcher et recherche train: {metrics}"
         print(f"[E2E] OK Desktop Leaflet + {metrics['canvases']} Canvas + {metrics['trains']} trains")
 
-        # Assertion 2 : Recherche train + 1 seul <canvas> overlay + bouton Suivi caméra + Escape
+        # Assertion 2 : Recherche train + 1 seul <canvas> overlay + desserte + bouton Suivi caméra + Escape
         train_ok = cdp.eval_js("""(() => {
             const n = String(window.TrainMap.allTrains[0].train_number);
             const input = document.getElementById('trainSearchInput');
@@ -291,6 +291,8 @@ def main():
             const vis = getComputedStyle(document.getElementById('trainDetailsDrawer')).display !== 'none';
             const title = document.getElementById('drawerTrainTitle').textContent;
             const overlayCanvases = document.querySelectorAll('.leaflet-overlay-pane canvas').length;
+            const t = window.TrainMap.selectedTrain;
+            const stopsOk = !t || !t.stops || t.stops.length === 0 || document.querySelectorAll('.drawer-stops-list .drawer-stop-item').length > 0;
             const followBtn = document.getElementById('btnToggleFollow');
             const followInitText = followBtn ? followBtn.textContent.trim() : '';
             if (followBtn) followBtn.click();
@@ -299,12 +301,26 @@ def main():
             const followOnText = followBtn ? followBtn.textContent.trim() : '';
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
             const closed = getComputedStyle(document.getElementById('trainDetailsDrawer')).display === 'none';
-            return { n, vis, title, overlayCanvases, followInitText, followOffText, followOnText, closed };
+            return { n, vis, title, overlayCanvases, stopsOk, followInitText, followOffText, followOnText, closed };
         })()""")
-        assert train_ok["vis"] and train_ok["n"] in train_ok["title"] and train_ok["closed"], f"Recherche train / Escape KO: {train_ok}"
+        assert train_ok["vis"] and train_ok["n"] in train_ok["title"] and train_ok["closed"] and train_ok["stopsOk"], f"Recherche train / Escape KO: {train_ok}"
         assert train_ok["overlayCanvases"] == 1, f"2e canvas bloquant détecté dans overlay-pane: {train_ok}"
         assert "Actif" in train_ok["followInitText"] and "Suivre ce train" in train_ok["followOffText"] and "Actif" in train_ok["followOnText"], f"Suivi caméra KO: {train_ok}"
-        print(f"[E2E] OK Recherche train {train_ok['n']}, 1 seul canvas overlay, suivi caméra & Escape")
+        print(f"[E2E] OK Recherche train {train_ok['n']}, desserte, 1 seul canvas overlay, suivi caméra & Escape")
+
+        # Assertion 2c : Horloge Europe/Paris et horodatage panneau sur le serveur Go
+        clock_go = cdp.eval_js("""(() => {
+            const shown = document.getElementById('liveClock').textContent.trim();
+            const parts = shown.split(':').map(Number);
+            const shownSec = parts[0] * 3600 + parts[1] * 60 + parts[2];
+            const paris = window.LiveSNCF.getParisNowParts(new Date());
+            let diff = Math.abs(shownSec - paris.secondsSinceMidnight);
+            if (diff > 43200) diff = 86400 - diff;
+            const syncTxt = document.getElementById('boardSyncTime').textContent;
+            return { shown, parisTime: paris.timeStr, diff, syncTxt };
+        })()""")
+        assert clock_go["diff"] <= 10 and "(Paris)" in clock_go["syncTxt"], f"Horloge/sync Paris KO sur Go: {clock_go}"
+        print(f"[E2E] OK Horloge Paris ({clock_go['shown']} ~ {clock_go['parisTime']}) + sync '{clock_go['syncTxt']}'")
 
         # Assertion 2b : Mode DOM sous Tous plafonné (<= 250 marqueurs)
         dom_ok = cdp.eval_js("""(() => {
@@ -388,25 +404,51 @@ def main():
         cdp.call("Emulation.clearDeviceMetricsOverride")
         print(f"[E2E] OK Viewport mobile 375x812 (légende repliée, 0 chevauchement, table={mob['tblRight']}px)")
 
-        # Assertion 7 : Mode statique brut (sans {{), annuaire complet & horodatage snapshot hors github.io
+        # Assertion 7 : Mode statique 100% temps réel (sans {{, sans snapshots, sans mode démo), annuaire complet & gare hors top-60
         with open(os.path.join(WEB_DIR, "index.html"), "r", encoding="utf-8") as f:
             raw_html = f.read()
         assert "{{" not in raw_html and "}}" not in raw_html, "Tags {{ }} encore présents dans web/index.html !"
+        assert "https://api.trainnomade.fr" in raw_html, "CSP api.trainnomade.fr absente de web/index.html !"
+        assert not os.path.exists(os.path.join(WEB_DIR, "data", "trains.json")), "Snapshot obsolète web/data/trains.json encore présent !"
+        assert not os.path.exists(os.path.join(WEB_DIR, "data", "timetables.json")), "Snapshot obsolète web/data/timetables.json encore présent !"
+        for fname in ("index.html", os.path.join("js", "app.js"), os.path.join("js", "boards.js")):
+            with open(os.path.join(WEB_DIR, fname), "r", encoding="utf-8") as f:
+                assert "mode démo" not in f.read().lower(), f"Texte 'mode démo' encore présent dans {fname}"
 
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
-        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap && window.TrainMap.allTrains.length > 0 && window.App.allStationsCache.length > 2000 && document.querySelectorAll('#boardTableBody .board-row').length > 0)", timeout=15, desc="Chargement statique complet")
+        wait_js(cdp, "Boolean(document.readyState === 'complete' && window.App && window.TrainMap && window.TrainMap.allTrains.length > 0 && window.App.allStationsCache.length > 2000 && window.Boards && window.Boards.timetableData !== null)", timeout=20, desc="Chargement temps réel direct en mode statique")
         stat = cdp.eval_js("""(() => {
             const syncTxt = document.getElementById('boardSyncTime').textContent;
+            const pillTxt = document.getElementById('livePillText').textContent.trim();
             const demoBannerRemoved = document.getElementById('demoBanner') === null;
+            const bodyNoDemo = !document.body.innerText.toLowerCase().includes('mode démo');
             const hasQuimper = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('quimper'));
             const hasBiarritz = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('biarritz'));
             const hasStEtienne = window.App.allStationsCache.some(s => window.App.normalizeSearchStr(s.name).includes('saint etienne'));
-            return { totalStations: window.App.allStationsCache.length, syncTxt, demoBannerRemoved, hasQuimper, hasBiarritz, hasStEtienne };
+            const shown = document.getElementById('liveClock').textContent.trim();
+            const parts = shown.split(':').map(Number);
+            const shownSec = parts[0] * 3600 + parts[1] * 60 + parts[2];
+            const paris = window.LiveSNCF.getParisNowParts(new Date());
+            let clockDiff = Math.abs(shownSec - paris.secondsSinceMidnight);
+            if (clockDiff > 43200) clockDiff = 86400 - clockDiff;
+            return { totalStations: window.App.allStationsCache.length, trains: window.TrainMap.allTrains.length, syncTxt, pillTxt, demoBannerRemoved, bodyNoDemo, hasQuimper, hasBiarritz, hasStEtienne, clockDiff };
         })()""")
-        assert stat["demoBannerRemoved"], f"Bannière démo encore présente: {stat}"
-        assert stat["syncTxt"].startswith("Données du "), f"Horodatage tableau hors github.io KO: {stat}"
+        assert stat["demoBannerRemoved"] and stat["bodyNoDemo"], f"Traces de mode démo détectées: {stat}"
+        assert stat["pillTxt"] == "DIRECT TEMPS RÉEL", f"Badge attendu 'DIRECT TEMPS RÉEL', obtenu {stat}"
+        assert "(Paris)" in stat["syncTxt"], f"Horodatage Paris attendu en mode statique: {stat}"
+        assert stat["clockDiff"] <= 10, f"Écart horloge Paris trop grand: {stat}"
         assert stat["hasQuimper"] and stat["hasBiarritz"] and stat["hasStEtienne"], f"Annuaire/normalisation KO: {stat}"
-        print(f"[E2E] OK Mode statique ({stat['totalStations']} gares, Quimper/Biarritz/Saint-Etienne OK, sync='{stat['syncTxt']}')")
+
+        # Vérifier qu'une gare hors ancien top-60 (Quimper 87474007) charge en temps réel direct sans mode démo
+        cdp.eval_js("window.Boards.timetableData = null; window.App.selectStation('87474007', 'Quimper');")
+        wait_js(cdp, "Boolean(window.Boards && window.Boards.timetableData && window.Boards.timetableData.station && window.Boards.timetableData.station.uic.includes('87474007'))", timeout=15, desc="Chargement direct Quimper en mode statique")
+        quimper_ok = cdp.eval_js("""(() => ({
+            name: document.getElementById('boardStationName').textContent,
+            sync: document.getElementById('boardSyncTime').textContent,
+            noDemo: !document.getElementById('boardTableBody').innerText.toLowerCase().includes('mode démo')
+        }))()""")
+        assert quimper_ok["noDemo"] and "(Paris)" in quimper_ok["sync"], f"Quimper en mode statique KO: {quimper_ok}"
+        print(f"[E2E] OK Mode statique 100% temps réel ({stat['trains']} trains, {stat['totalStations']} gares, Quimper OK, sync='{stat['syncTxt']}')")
 
         print("\n>>> TOUS LES TESTS E2E HEADLESS SONT PASSÉS <<<")
     finally:

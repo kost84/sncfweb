@@ -30,10 +30,8 @@ const TrainMap = {
     lastAnimTime: null,
     animFrameId: null,
     cullDebounce: null,
-    isSnapshotMode: false,
-    MAX_DRIFT_LIVE_SEC: 25.0,       // SSE actif : suivi précis, resynchronisé à chaque paquet
-    MAX_DRIFT_SNAPSHOT_SEC: 900.0,  // Mode statique/snapshot : extrapolation jusqu'à 15 min
-    MAX_PROGRESS: 0.97,             // Les trains s'arrêtent à destination
+    MAX_DRIFT_LIVE_SEC: 35.0,       // Flux temps réel : resynchronisé toutes les 30s
+    MAX_PROGRESS: 0.99,             // Les trains s'arrêtent à destination
 
     // Frontières de la France métropolitaine et Corse
     FRANCE_BOUNDS: L.latLngBounds(
@@ -260,30 +258,42 @@ const TrainMap = {
     // Charge les gares françaises majeures (avec filtrage territorial strict et rendu Canvas GPU)
     async loadMajorStations() {
         try {
-            let data = null;
-            if (!window.App || !window.App.isStaticHost) {
-                try {
-                    const resp = await fetch('/api/stations?limit=120');
-                    if (resp.ok) data = await resp.json();
-                } catch (e) {
-                    // Repli
+            let stations = null;
+            if (window.LiveSNCF && LiveSNCF.ensureStationsLoaded) {
+                stations = await LiveSNCF.ensureStationsLoaded();
+            }
+
+            if (!stations || stations.length === 0) {
+                if (!window.App || (!window.App.isStaticHost && window.App.backendAvailable)) {
+                    try {
+                        const resp = await fetch('/api/stations?limit=500');
+                        if (resp.ok) {
+                            const data = await resp.json();
+                            stations = data.stations;
+                        }
+                    } catch (e) {
+                        // Repli
+                    }
                 }
             }
 
-            if (!data || !data.stations) {
+            if (!stations || stations.length === 0) {
                 const resp = await fetch('data/stations.json');
-                if (resp.ok) data = await resp.json();
+                if (resp.ok) {
+                    const data = await resp.json();
+                    stations = data.stations;
+                }
             }
 
-            if (!data || !data.stations) return;
+            if (!stations || stations.length === 0) return;
 
-            // Mettre en cache toutes les gares pour la recherche locale nationale (GitHub Pages / hors ligne)
-            if (window.App) {
-                window.App.allStationsCache = data.stations;
+            if (window.App && (!window.App.allStationsCache || window.App.allStationsCache.length < stations.length)) {
+                window.App.allStationsCache = stations;
             }
 
             // Limiter l'affichage des marqueurs sur carte aux gares majeures (A/B, max 150) pour préserver la fluidité
-            const validStations = data.stations.filter(s =>
+            const validStations = stations.filter(s =>
+                !s.foreign &&
                 s.lat && s.lon &&
                 this.FRANCE_BOUNDS.contains([s.lat, s.lon]) &&
                 s.name && s.name.length >= 3
@@ -329,26 +339,14 @@ const TrainMap = {
         }
     },
 
-    // Met à jour la liste des trains reçue du serveur
+    // Met à jour la liste des trains reçue du flux temps réel
     updateTrains(trains) {
         if (!trains) return;
 
-        // Horodatage de référence des positions : snapshot (mode statique) sinon réception du paquet
-        const snap = window.App && window.App.snapshotTime;
-        let baseTimeMs = Date.now();
-        if (snap) {
-            const parsed = typeof snap === 'number' ? snap : Date.parse(snap);
-            if (!isNaN(parsed) && parsed <= baseTimeMs) baseTimeMs = parsed;
-        }
-        this.isSnapshotMode = !!(window.App && (window.App.isStaticHost || !window.App.sseConnected));
-        const catchupSec = this.isSnapshotMode ? Math.min(600, Math.max(0, (Date.now() - baseTimeMs) / 1000)) : 0;
-        
-        // Filtrer les trains strictement dans les frontières françaises et calculer la géométrie de voie
+        const baseTimeMs = Date.now();
+
         this.allTrains = trains
-            .filter(t => {
-                return t.current_lat >= 41.2 && t.current_lat <= 51.3 &&
-                       t.current_lon >= -5.5 && t.current_lon <= 9.8;
-            })
+            .filter(t => t && t.current_lat != null && t.current_lon != null && t.origin_lat && t.dest_lat)
             .map(t => {
                 const railPath = [[t.origin_lat, t.origin_lon]];
                 if (t.waypoints && Array.isArray(t.waypoints) && t.waypoints.length > 0) {
@@ -369,7 +367,6 @@ const TrainMap = {
                     const lenKm = Math.hypot(dLat, dLon);
                     trackDistKm += lenKm;
 
-                    // Azimut tangent au rail précalculé
                     const radLat1 = lat1 * Math.PI / 180;
                     const radLat2 = lat2 * Math.PI / 180;
                     const radDLon = (lon2 - lon1) * Math.PI / 180;
@@ -386,14 +383,9 @@ const TrainMap = {
                 }
                 if (trackDistKm < 5) trackDistKm = 30;
 
-                // Rattrapage dead-reckoning depuis le snapshot, tout en gardant _driftSec: 0 pour animation continue
-                let startProgress = typeof t.progress === 'number' ? t.progress : 0.5;
-                if (this.isSnapshotMode && catchupSec > 0 && !t.is_cancelled && segments.length > 0 && startProgress < this.MAX_PROGRESS) {
-                    const speed = t.estimated_speed_kmh || 140;
-                    startProgress = Math.min(this.MAX_PROGRESS, startProgress + (speed / 3600.0) / trackDistKm * catchupSec);
-                }
+                const startProgress = typeof t.progress === 'number' ? t.progress : 0.5;
 
-                const obj = {
+                return {
                     ...t,
                     _railPath: railPath,
                     _railSegments: segments,
@@ -402,15 +394,9 @@ const TrainMap = {
                     _baseLat: t.current_lat,
                     _baseLon: t.current_lon,
                     _driftSec: 0,
-                    _baseProgress: typeof t.progress === 'number' ? t.progress : 0.5,
+                    _baseProgress: startProgress,
                     _baseTime: baseTimeMs
                 };
-
-                if (this.isSnapshotMode && catchupSec > 0 && !t.is_cancelled && segments.length > 0) {
-                    this.updateTrainCoords(obj);
-                }
-
-                return obj;
             });
 
         // Si un train est actuellement sélectionné, resynchroniser ses données fraîches
@@ -419,7 +405,13 @@ const TrainMap = {
             if (updated) {
                 this.selectedTrain = updated;
                 this.updateDrawerDynamicData(updated);
+                this.drawTrainPath(updated);
             }
+        }
+
+        // Mettre à jour les liens cliquables du panneau de gare si actif
+        if (window.Boards && Boards.timetableData && window.App && window.App.currentView === 'board') {
+            Boards.renderTable();
         }
 
         // Mettre à jour l'affichage sur la zone visible actuelle
@@ -430,19 +422,17 @@ const TrainMap = {
     cullAndRenderVisibleTrains() {
         if (!this.map || !this.allTrains) return;
 
-        // Zone visible avec marge adaptative selon le zoom pour éviter toute disparition prématurée
         const currentZoom = this.map.getZoom();
         const padFactor = currentZoom >= 14 ? 1.0 : (currentZoom >= 10 ? 0.5 : 0.2);
         const visibleBounds = this.map.getBounds().pad(padFactor);
+        const franceClip = this.FRANCE_BOUNDS.pad(0.02);
         const toKeep = new Set();
         const MAX_DOM_MARKERS = 250;
 
-        // Collecter d'abord les trains éligibles dans le viewport
         let candidates = [];
         this.allTrains.forEach(t => {
             const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
 
-            // Si le train a avancé alors qu'il était hors écran, recalculer sa position actuelle
             if (t._driftSec > 0 && !this.visibleMarkers.has(t.train_number)) {
                 this.updateTrainCoords(t);
             }
@@ -451,6 +441,7 @@ const TrainMap = {
                 if (this.activeFilter !== 'ALL' && !t.product.includes(this.activeFilter)) {
                     return;
                 }
+                if (!franceClip.contains([t.current_lat, t.current_lon])) return;
                 if (!visibleBounds.contains([t.current_lat, t.current_lon])) return;
             }
             candidates.push(t);
@@ -594,7 +585,7 @@ const TrainMap = {
     // Micro-animation fluide à 60 FPS optimisée pour le GPU (Seuls les trains visibles sont calculés)
     startMovementAnimation() {
         const animate = (timestamp) => {
-            const MAX_DRIFT_SEC = this.isSnapshotMode ? this.MAX_DRIFT_SNAPSHOT_SEC : this.MAX_DRIFT_LIVE_SEC;
+            const MAX_DRIFT_SEC = this.MAX_DRIFT_LIVE_SEC;
             if (!this.lastAnimTime) this.lastAnimTime = timestamp;
             const deltaSec = (timestamp - this.lastAnimTime) / 1000.0;
             this.lastAnimTime = timestamp;
@@ -602,7 +593,7 @@ const TrainMap = {
             // Micro-avancement le long des rails sans jamais quitter les voies
             if (deltaSec > 0 && deltaSec < 1.0 && this.allTrains.length > 0) {
                 this.allTrains.forEach(t => {
-                    if (t.is_cancelled || !t._railSegments || t._railSegments.length === 0) return;
+                    if (t.is_cancelled || t.is_stationary || !t._railSegments || t._railSegments.length === 0) return;
 
                     const currentDrift = t._driftSec || 0;
                     if (currentDrift >= MAX_DRIFT_SEC) return;
@@ -615,6 +606,7 @@ const TrainMap = {
                     const deltaProgress = (speedKmh / 3600.0) / t._trackDistKm * stepSec;
                     const nextProgress = Math.min(this.MAX_PROGRESS, (t._progress || 0.1) + deltaProgress);
                     t._progress = nextProgress;
+                    t.progress = nextProgress;
                     t._driftSec = currentDrift + stepSec;
 
                     const isSelected = this.selectedTrain && this.selectedTrain.train_number === t.train_number;
@@ -745,6 +737,49 @@ const TrainMap = {
         const safeStatusText = this.escapeHtml(t.status_text);
         const safeSpeed = Number(t.estimated_speed_kmh) || 0;
         const safeBearing = Number(t.bearing) || 0;
+        const depTime = t.departure_time ? `<span class="route-stop-time">${this.escapeHtml(t.departure_time)}</span>` : '';
+        const arrTime = t.arrival_time ? `<span class="route-stop-time">${this.escapeHtml(t.arrival_time)}</span>` : '';
+
+        let nextStopHtml = '';
+        if (t.next_stop_name) {
+            const trackBadge = t.next_stop_track
+                ? `<span class="drawer-track-pill">Voie ${this.escapeHtml(t.next_stop_track)}</span>`
+                : '';
+            const timeBadge = t.next_stop_time ? `à ${this.escapeHtml(t.next_stop_time)}` : '';
+            nextStopHtml = `
+                <div class="drawer-next-stop">
+                    <div class="drawer-next-label">PROCHAIN ARRÊT</div>
+                    <div class="drawer-next-row">
+                        <span class="drawer-next-name">${this.escapeHtml(t.next_stop_name)} ${timeBadge}</span>
+                        ${trackBadge}
+                    </div>
+                </div>
+            `;
+        }
+
+        let stopsHtml = '';
+        if (Array.isArray(t.stops) && t.stops.length > 0) {
+            const rows = t.stops.map(s => {
+                const cls = s.cancelled ? 'is-cancelled' : (s.passed ? 'is-passed' : 'is-upcoming');
+                const trackTxt = s.track ? `<span class="stop-track-chip">${this.escapeHtml(s.track)}</span>` : '<span class="stop-track-empty">--</span>';
+                const timeTxt = s.delay_minutes > 0 && !s.cancelled
+                    ? `${this.escapeHtml(s.estimated_time)} <small>(+${s.delay_minutes}m)</small>`
+                    : this.escapeHtml(s.scheduled_time);
+                return `
+                    <li class="drawer-stop-item ${cls}">
+                        <span class="stop-time">${timeTxt}</span>
+                        <span class="stop-name">${this.escapeHtml(s.name)}</span>
+                        ${trackTxt}
+                    </li>
+                `;
+            }).join('');
+            stopsHtml = `
+                <div class="drawer-stops-section">
+                    <div class="drawer-stops-title">Desserte temps réel (${t.stops.length} arrêts)</div>
+                    <ul class="drawer-stops-list">${rows}</ul>
+                </div>
+            `;
+        }
 
         body.innerHTML = `
             <div class="train-card-hero">
@@ -761,8 +796,8 @@ const TrainMap = {
             <div class="train-route-display">
                 <div class="route-stop">
                     <span class="route-stop-dot"></span>
-                    <div>
-                        <div class="route-stop-label">ORIGINE</div>
+                    <div class="route-stop-info">
+                        <div class="route-stop-label">ORIGINE ${depTime}</div>
                         <div class="route-stop-name">${this.escapeHtml(t.origin_name || 'Gare Inconnue')}</div>
                     </div>
                 </div>
@@ -777,12 +812,14 @@ const TrainMap = {
 
                 <div class="route-stop route-stop--dest">
                     <span class="route-stop-dot route-stop-dot--dest"></span>
-                    <div>
-                        <div class="route-stop-label">DESTINATION</div>
+                    <div class="route-stop-info">
+                        <div class="route-stop-label">DESTINATION ${arrTime}</div>
                         <div class="route-stop-name">${this.escapeHtml(t.dest_name || 'Gare Inconnue')}</div>
                     </div>
                 </div>
             </div>
+
+            ${nextStopHtml}
 
             <div class="drawer-metrics-grid">
                 <div class="drawer-metric-card">
@@ -795,8 +832,10 @@ const TrainMap = {
                 </div>
             </div>
 
+            ${stopsHtml}
+
             <div class="drawer-note">
-                Position animée en temps réel selon les vitesses de ligne et points kilométriques SNCF.
+                Horaires, voies et positions synchronisés en heure de France (Paris) via l'Open Data SNCF.
             </div>
         `;
 
@@ -839,16 +878,33 @@ const TrainMap = {
         this.cullAndRenderVisibleTrains();
     },
 
+    findTrainByNumber(num) {
+        const wanted = String(num == null ? '' : num).trim().replace(/\s+/g, '').toUpperCase();
+        if (!wanted || !this.allTrains) return null;
+
+        // 1. Correspondance exacte (insensible à la casse)
+        let t = this.allTrains.find(x => String(x.train_number || '').toUpperCase() === wanted);
+        if (t) return t;
+
+        // 2. Correspondance avec un segment d'un train couplé (ex: 126676 dans 126676-126677)
+        t = this.allTrains.find(x =>
+            String(x.train_number || '').toUpperCase().split('-').some(part => part === wanted)
+        );
+        if (t) return t;
+
+        // 3. Correspondance partielle unique
+        const partial = this.allTrains.filter(x => String(x.train_number || '').toUpperCase().includes(wanted));
+        return partial.length === 1 ? partial[0] : null;
+    },
+
+    hasTrain(num) {
+        return !!this.findTrainByNumber(num);
+    },
+
     // Recherche et focus d'un train par numéro (API publique). Retourne true si trouvé.
     focusTrainByNumber(num) {
         if (!this.map) return false;
-        const wanted = String(num == null ? '' : num).trim().replace(/\s+/g, '');
-        if (!wanted) return false;
-        let t = this.allTrains.find(x => String(x.train_number) === wanted);
-        if (!t) {
-            const partial = this.allTrains.filter(x => String(x.train_number).includes(wanted));
-            if (partial.length === 1) t = partial[0];
-        }
+        const t = this.findTrainByNumber(num);
         if (!t) return false;
         if (window.App && window.App.currentView !== 'map') {
             window.App.switchView('map');
@@ -869,8 +925,8 @@ const TrainMap = {
         box.className = 'train-search-box';
         box.setAttribute('role', 'search');
         box.innerHTML = `
-            <input id="trainSearchInput" class="train-search-input" type="search" inputmode="numeric"
-                   placeholder="N° de train" autocomplete="off" aria-label="Rechercher un train par numéro">
+            <input id="trainSearchInput" class="train-search-input" type="search" inputmode="text"
+                   placeholder="N° train (ex: 9830)" autocomplete="off" aria-label="Rechercher un train par matricule">
             <button type="submit" class="train-search-btn" aria-label="Rechercher le train">
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
             </button>
@@ -885,7 +941,7 @@ const TrainMap = {
         box.addEventListener('submit', (e) => {
             e.preventDefault();
             const ok = this.focusTrainByNumber(input.value);
-            msg.textContent = ok ? '' : (input.value.trim() ? 'Train introuvable' : '');
+            msg.textContent = ok ? '' : (input.value.trim() ? 'Hors circulation actuellement' : '');
             if (!ok && msg.textContent) setTimeout(() => { msg.textContent = ''; }, 3000);
         });
     },

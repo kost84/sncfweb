@@ -1,6 +1,6 @@
 /*
  * VOIE WEB - boards.js
- * Gestion du panneau d'affichage des départs et arrivées en gare
+ * Panneau d'affichage des départs et arrivées en gare (100% temps réel & heure de France)
  */
 
 const Boards = {
@@ -9,6 +9,7 @@ const Boards = {
     currentTab: 'departures', // 'departures' ou 'arrivals'
     timetableData: null,
     refreshInterval: null,
+    requestSeq: 0,
 
     init() {
         const bv = document.getElementById('boardView');
@@ -17,7 +18,7 @@ const Boards = {
         this.bindEvents();
         this.loadStationTimetable(this.currentUIC, this.currentStationName);
 
-        // Actualisation automatique toutes les 30 secondes
+        // Actualisation automatique temps réel toutes les 30 secondes
         this.refreshInterval = setInterval(() => {
             if (this.currentUIC) {
                 this.loadStationTimetable(this.currentUIC, this.currentStationName, true);
@@ -28,12 +29,14 @@ const Boards = {
     startClock() {
         const clockEl = document.getElementById('liveClock');
         const update = () => {
-            const now = new Date();
-            const h = String(now.getHours()).padStart(2, '0');
-            const m = String(now.getMinutes()).padStart(2, '0');
-            const s = String(now.getSeconds()).padStart(2, '0');
-            if (clockEl) {
-                clockEl.textContent = `${h}:${m}:${s}`;
+            if (!clockEl) return;
+            if (window.LiveSNCF && LiveSNCF.formatParisTime) {
+                clockEl.textContent = LiveSNCF.formatParisTime(new Date());
+            } else {
+                clockEl.textContent = new Date().toLocaleTimeString('fr-FR', {
+                    timeZone: 'Europe/Paris',
+                    hour12: false
+                });
             }
         };
         update();
@@ -69,17 +72,37 @@ const Boards = {
                 this.renderTable();
             });
         }
+
+        const tbody = document.getElementById('boardTableBody');
+        if (tbody) {
+            tbody.addEventListener('click', (e) => {
+                const btn = e.target.closest('.board-train-link');
+                if (btn && btn.dataset.train && window.TrainMap) {
+                    TrainMap.focusTrainByNumber(btn.dataset.train);
+                }
+            });
+        }
     },
 
     async loadStationTimetable(uic, stationName, silent = false) {
-        this.currentUIC = uic;
+        const reqId = ++this.requestSeq;
+        if (window.LiveSNCF && LiveSNCF.ensureStationsLoaded) {
+            await LiveSNCF.ensureStationsLoaded();
+            if (reqId !== this.requestSeq) return;
+        }
+        const resolvedUIC = (window.LiveSNCF && LiveSNCF.resolveQueryUIC)
+            ? LiveSNCF.resolveQueryUIC(uic)
+            : uic;
+        const safePathUIC = String(resolvedUIC).split(',').map(s => encodeURIComponent(s.trim())).filter(Boolean).join(',');
+
+        this.currentUIC = resolvedUIC;
         if (stationName) {
             this.currentStationName = stationName;
             document.getElementById('boardStationName').textContent = stationName;
-            document.getElementById('boardStationUIC').textContent = `UIC: ${uic}`;
+            document.getElementById('boardStationUIC').textContent = `UIC: ${String(resolvedUIC).split(',')[0]}`;
         }
         if (window.App && window.App.updateFavoriteButton) {
-            window.App.updateFavoriteButton(uic);
+            window.App.updateFavoriteButton(resolvedUIC);
         }
 
         const tbody = document.getElementById('boardTableBody');
@@ -89,31 +112,28 @@ const Boards = {
 
         try {
             let data = null;
-            let fromSnapshot = false;
-            if (!window.App || !window.App.isStaticHost) {
+            const tryBackend = !window.App || (!window.App.isStaticHost && window.App.backendAvailable);
+
+            if (tryBackend) {
                 try {
-                    const resp = await fetch(`/api/stations/${uic}/timetable`);
-                    if (resp.ok) data = await resp.json();
+                    const resp = await fetch(`/api/stations/${safePathUIC}/timetable`, { cache: 'no-store' });
+                    if (resp.ok) {
+                        data = await resp.json();
+                    } else if (resp.status === 404 && window.App) {
+                        window.App.backendAvailable = false;
+                    }
                 } catch (e) {
-                    // Repli autonome
+                    // Repli direct vers l'API temps réel SNCF
                 }
             }
 
-            // Mode statique (GitHub Pages ou repli local) : horaires réels du snapshot, jamais inventés
+            if (!data && window.LiveSNCF) {
+                data = await LiveSNCF.fetchStationTimetable(resolvedUIC, stationName);
+            }
+
+            if (reqId !== this.requestSeq) return;
             if (!data) {
-                fromSnapshot = true;
-                data = await this.loadSnapshotTimetable(uic);
-                if (!data) {
-                    this.timetableData = null;
-                    document.getElementById('countDepartures').textContent = 0;
-                    document.getElementById('countArrivals').textContent = 0;
-                    document.getElementById('boardSyncTime').textContent = '';
-                    if (tbody) {
-                        tbody.innerHTML = `<tr><td colspan="6" class="loading-cell">Horaires indisponibles en mode démo</td></tr>`;
-                    }
-                    return;
-                }
-                data = { station: { uic: data.uic, name: data.name }, departures: data.departures || [], arrivals: data.arrivals || [] };
+                throw new Error('Flux temps réel temporairement indisponible');
             }
 
             this.timetableData = data;
@@ -127,19 +147,19 @@ const Boards = {
 
             document.getElementById('countDepartures').textContent = data.departures ? data.departures.length : 0;
             document.getElementById('countArrivals').textContent = data.arrivals ? data.arrivals.length : 0;
-            const snapT = fromSnapshot
-                ? ((this.snapshotTimetables && this.snapshotTimetables.generated_at) || (window.App && window.App.snapshotTime))
-                : null;
-            document.getElementById('boardSyncTime').textContent = snapT
-                ? `Données du ${window.App.formatSnapshotTime(snapT)}`
-                : `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}`;
+
+            const parisNow = (window.LiveSNCF && LiveSNCF.formatParisTime)
+                ? LiveSNCF.formatParisTime(new Date())
+                : new Date().toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour12: false });
+            document.getElementById('boardSyncTime').textContent = `Mis à jour à ${parisNow} (Paris)`;
 
             this.renderTable();
         } catch (err) {
+            if (reqId !== this.requestSeq) return;
             console.error('Erreur chargement horaires:', err);
             if (tbody) {
                 const safeErr = this.escapeHtml(err && err.message ? err.message : 'erreur inconnue');
-                tbody.innerHTML = `<tr><td colspan="6" class="loading-cell loading-error">Impossible de charger les horaires en direct pour cette gare (${safeErr})</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="loading-cell loading-error">Impossible de charger les horaires temps réel pour cette gare (${safeErr})</td></tr>`;
             }
         }
     },
@@ -153,8 +173,8 @@ const Boards = {
             return;
         }
 
-        const passages = this.currentTab === 'departures' 
-            ? this.timetableData.departures 
+        const passages = this.currentTab === 'departures'
+            ? this.timetableData.departures
             : this.timetableData.arrivals;
 
         if (!passages || passages.length === 0) {
@@ -168,25 +188,33 @@ const Boards = {
             const isCancelled = p.status === 'CANCELLED';
             const delayMin = Number(p.delay_minutes) || 0;
             const isDelayed = delayMin > 0;
-            
+            const delayLabel = (window.LiveSNCF && LiveSNCF.formatDelayMinutes)
+                ? LiveSNCF.formatDelayMinutes(delayMin)
+                : `${delayMin} min`;
+
             let statusBadge = '';
             if (isCancelled) {
-                statusBadge = `<span class="status-badge cancelled">Supprimé</span>`;
+                const cancelText = this.escapeHtml(p.status_text || 'Supprimé');
+                statusBadge = `<span class="status-badge cancelled">${cancelText}</span>`;
             } else if (isDelayed) {
-                statusBadge = `<span class="status-badge delayed">Retard +${delayMin} min</span>`;
+                statusBadge = `<span class="status-badge delayed">Retard +${this.escapeHtml(delayLabel)}</span>`;
             } else if (delayMin < 0) {
                 statusBadge = `<span class="status-badge on-time">Avance ${-delayMin} min</span>`;
             } else {
                 statusBadge = `<span class="status-badge on-time">À l'heure</span>`;
             }
 
-            // Affichage de la voie / quai
-            const trackHtml = p.track 
-                ? `<span class="track-box">${this.escapeHtml(p.track)}</span>`
-                : `<span class="track-empty">--</span>`;
+            // Affichage de la vraie voie / quai (sans jamais en inventer)
+            const trackBox = p.track
+                ? `<span class="track-box" title="Voie ${this.escapeHtml(p.track)}">${this.escapeHtml(p.track)}</span>`
+                : `<span class="track-empty" title="Voie annoncée environ 20 min avant le départ">--</span>`;
+            const subHall = p.sub_station
+                ? `<span class="track-hall">${this.escapeHtml(p.sub_station)}</span>`
+                : '';
+            const trackHtml = `<div class="track-cell">${trackBox}${subHall}</div>`;
 
             // Destination ou Origine
-            const stationTarget = this.currentTab === 'departures' 
+            const stationTarget = this.currentTab === 'departures'
                 ? (p.dest_name || `Gare ${p.dest_uic || ''}`)
                 : (p.origin_name || `Gare ${p.origin_uic || ''}`);
 
@@ -199,13 +227,20 @@ const Boards = {
             const safeTrainNum = this.escapeHtml(p.train_number);
             const safeTypeClass = String(p.type || '').replace(/[^A-Za-z0-9_-]/g, '');
             const safeTypeText = this.escapeHtml(p.type);
+            const isTrackable = window.TrainMap && TrainMap.hasTrain && TrainMap.hasTrain(p.train_number);
+            const trainCellHtml = isTrackable
+                ? `<button type="button" class="board-train-link" data-train="${safeTrainNum}" title="Suivre le train ${safeTrainNum} sur la carte">N° ${safeTrainNum}</button>`
+                : `N° ${safeTrainNum}`;
 
             html += `
                 <tr class="board-row ${isCancelled ? 'row-cancelled' : ''}">
                     <td class="col-time"><div class="time-box">${timeHtml}</div></td>
-                    <td class="col-train">N° ${safeTrainNum}</td>
+                    <td class="col-train">${trainCellHtml}</td>
                     <td class="col-type"><span class="type-pill ${safeTypeClass}">${safeTypeText}</span></td>
-                    <td class="col-dest">${this.escapeHtml(stationTarget)}</td>
+                    <td class="col-dest">
+                        <span class="dest-name">${this.escapeHtml(stationTarget)}</span>
+                        <span class="mobile-train-num">${safeTypeText} &bull; N° ${safeTrainNum}</span>
+                    </td>
                     <td class="col-track">${trackHtml}</td>
                     <td class="col-status">${statusBadge}</td>
                 </tr>
@@ -213,22 +248,6 @@ const Boards = {
         });
 
         tbody.innerHTML = html;
-    },
-
-    // Horaires réels issus du snapshot (data/timetables.json) pour GitHub Pages.
-    // Aucune donnée n'est inventée : si la gare est absente, on renvoie null.
-    async loadSnapshotTimetable(uic) {
-        if (!this.snapshotTimetables) {
-            try {
-                const resp = await fetch(`data/timetables.json?t=${Math.floor(Date.now() / 120000)}`);
-                if (resp.ok) this.snapshotTimetables = await resp.json();
-            } catch (e) { /* indisponible */ }
-            if (!this.snapshotTimetables) this.snapshotTimetables = { stations: {} };
-            setTimeout(() => { this.snapshotTimetables = null; }, 120000);
-        }
-        const st = this.snapshotTimetables.stations || {};
-        const key = String(uic).split(',').find(u => st[u.trim()]);
-        return key ? st[key.trim()] : null;
     },
 
     escapeHtml(text) {

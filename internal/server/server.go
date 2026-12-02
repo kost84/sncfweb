@@ -18,9 +18,9 @@ import (
 
 // Version est l'unique source de vérité du versioning des assets (?v=...) et de app_version.
 // Elle est injectée par le serveur dans index.html au rendu (voir addAssetVersion).
-const Version = "1.4.0"
+const Version = "2.0.0-beta"
 
-const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://api.trainnomade.fr https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // setSecurityHeaders ajoute les en-têtes de sécurité HTTP sur les réponses API, statiques et HTML.
 func setSecurityHeaders(w http.ResponseWriter, isHTML bool) {
@@ -137,7 +137,7 @@ func (s *Server) renderDynamicHTML(w http.ResponseWriter, r *http.Request) {
 	}
 
 	stats := s.handlers.tracker.GetNetworkStats()
-	now := time.Now()
+	now := sncf.NowParis()
 	serverTime := now.Format("15:04:05")
 	serverDate := now.Format("02/01/2006")
 

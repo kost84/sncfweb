@@ -15,13 +15,14 @@ import (
 
 const (
 	defaultBaseURL         = "https://api.trainnomade.fr"
-	stationCacheTTL        = 45 * time.Second
+	stationCacheTTL        = 25 * time.Second
 	maxFetchAttempts       = 4
 	retryBaseBackoffMs     = 600
 	retryJitterMaxMs       = 300
 	maxStationCacheEntries = 500
 	maxResponseBodyBytes   = 5 << 20
 	maxGlobalFeedBytes     = 16 << 20
+	pastPassageGraceSec    = 180
 )
 
 var validUICRe = regexp.MustCompile(`^[0-9]{5,12}(,[0-9]{5,12})*$`)
@@ -111,15 +112,19 @@ func FormatSecondsToHHMM(sec int) string {
 
 // MapProductType convertit le type d'équipement ferroviaire en label lisible
 func MapProductType(p string) (typeKey, typeLabel string) {
-	switch strings.ToLower(p) {
-	case "highspeedrail", "tgv", "inOui", "ouigo":
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "highspeedrail", "tgv", "inoui", "ouigo":
 		return "TGV", "TGV INOUI / OUIGO"
-	case "regionalrail", "ter":
+	case "regionalrail", "ter", "crosscountryrail", "railshuttle", "local":
 		return "TER", "TER Régional"
+	case "interregionalrail":
+		return "TER", "TER Interrégional"
 	case "longdistance", "intercites":
 		return "INTERCITES", "Intercités"
 	case "suburbanrailway", "rer", "transilien":
 		return "TRANSILIEN", "RER / Transilien"
+	case "tramtrain":
+		return "TRANSILIEN", "Tram-Train / Périurbain"
 	case "international":
 		return "EUROSTAR", "Eurostar / Lyria"
 	default:
@@ -127,11 +132,56 @@ func MapProductType(p string) (typeKey, typeLabel string) {
 	}
 }
 
+func computePassageStatus(delaySec int, isFullCancelled, isStopCancelled bool) (delayMin int, status, statusText string) {
+	delayMin = delaySec / 60
+	status = "ON_TIME"
+	statusText = "À l'heure"
+
+	switch {
+	case isFullCancelled:
+		status = "CANCELLED"
+		statusText = "Supprimé"
+	case isStopCancelled:
+		status = "CANCELLED"
+		statusText = "Arrêt supprimé"
+	case delayMin > 0:
+		status = "DELAYED"
+		statusText = fmt.Sprintf("Retard +%s", FormatDelayMinutes(delayMin))
+	case delayMin < -1:
+		statusText = fmt.Sprintf("Avance %d min", -delayMin)
+	}
+	return delayMin, status, statusText
+}
+
+func extractSubStationLabel(subName, stationName string) string {
+	sub := strings.TrimSpace(subName)
+	if sub == "" || strings.EqualFold(sub, strings.TrimSpace(stationName)) {
+		return ""
+	}
+	lower := strings.ToLower(sub)
+	switch {
+	case strings.Contains(lower, "banlieue"):
+		return "Banlieue"
+	case strings.Contains(lower, "surface"):
+		return "Surface"
+	case strings.Contains(lower, "hall 1 & 2"):
+		return "Hall 1 & 2"
+	case strings.Contains(lower, "hall 3") || strings.Contains(lower, "vaugirard"):
+		return "Hall 3 Vaugirard"
+	}
+	if idx := strings.LastIndex(sub, " - "); idx > 0 && idx+3 < len(sub) {
+		suffix := strings.TrimSpace(sub[idx+3:])
+		if suffix != "" && !strings.EqualFold(suffix, stationName) {
+			return suffix
+		}
+	}
+	return ""
+}
+
 // FetchStationTimetable récupère les départs et arrivées en direct pour une gare donnée
 func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error) {
 	station, found := c.sm.GetStationByUIC(uic)
 	if !found && strings.Contains(uic, ",") {
-		// Essayer avec le premier code UIC si c'est une liste combinée
 		firstUIC := strings.TrimSpace(strings.Split(uic, ",")[0])
 		station, found = c.sm.GetStationByUIC(firstUIC)
 	}
@@ -151,7 +201,7 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		return nil, fmt.Errorf("code UIC invalide")
 	}
 
-	// 1. Vérification du cache mémoire (TTL 45s)
+	// 1. Vérification du cache mémoire (TTL 25s)
 	c.cacheMu.RLock()
 	entry, exists := c.cache[queryCode]
 	c.cacheMu.RUnlock()
@@ -186,21 +236,24 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 	}
 
 	var rawData struct {
-		Source   string            `json:"source"`
-		Noms     map[string]string `json:"noms"`
-		Passages []struct {
-			N   string `json:"n"`   // Numéro du train
-			D   *int   `json:"d"`   // Départ prévu (s depuis minuit)
-			A   *int   `json:"a"`   // Arrivée prévue (s depuis minuit)
-			Rd  *int   `json:"rd"`  // Retard départ (secondes)
-			Ra  *int   `json:"ra"`  // Retard arrivée (secondes)
-			V   string `json:"v"`   // Voie / Quai
-			P   int    `json:"p"`   // Quai confirmé
-			Pr  string `json:"pr"`  // Produit ferroviaire
-			O   string `json:"o"`   // UIC Origine
-			De  string `json:"de"`  // UIC Destination
-			S   string `json:"s"`   // UIC Gare actuelle
-			An  int    `json:"an"`  // 1 si annulé
+		Source      string            `json:"source"`
+		DonneeDu    string            `json:"donnee_du"`
+		MaintenantS int               `json:"maintenant_s"`
+		Noms        map[string]string `json:"noms"`
+		Passages    []struct {
+			N  string `json:"n"`  // Numéro du train
+			D  *int   `json:"d"`  // Départ prévu (s depuis minuit heure Paris)
+			A  *int   `json:"a"`  // Arrivée prévue (s depuis minuit heure Paris)
+			Rd *int   `json:"rd"` // Retard départ (secondes)
+			Ra *int   `json:"ra"` // Retard arrivée (secondes)
+			V  string `json:"v"`  // Voie / Quai
+			P  int    `json:"p"`  // 1 si déjà passé/parti
+			X  int    `json:"x"`  // 1 si arrêt supprimé
+			Pr string `json:"pr"` // Produit ferroviaire
+			O  string `json:"o"`  // UIC Origine
+			De string `json:"de"` // UIC Destination
+			S  string `json:"s"`  // UIC Gare actuelle
+			An int    `json:"an"` // 1 si train entièrement supprimé
 		} `json:"passages"`
 	}
 
@@ -222,112 +275,104 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 		return "Gare " + code
 	}
 
+	nowFR := NowParis()
+	refSec := rawData.MaintenantS
+	isMultiUIC := strings.Contains(queryCode, ",")
+
 	timetable := &StationTimetable{
-		Station:    station,
-		Departures: make([]TrainPassage, 0),
-		Arrivals:   make([]TrainPassage, 0),
-		UpdatedAt:  time.Now(),
-		Source:     rawData.Source,
+		Station:       station,
+		Departures:    make([]TrainPassage, 0),
+		Arrivals:      make([]TrainPassage, 0),
+		UpdatedAt:     nowFR,
+		Source:        rawData.Source,
+		ReferenceTime: nowFR.Format("15:04:05"),
+		FeedTimestamp: rawData.DonneeDu,
+	}
+
+	buildPassage := func(direction string, scheduledSec, delaySec int, pN, pPr, pO, pDe, pS, pV string, isFullCancelled, isStopCancelled bool) (TrainPassage, bool) {
+		estimatedSec := scheduledSec + delaySec
+		if refSec > 0 {
+			checkSec := estimatedSec
+			if isFullCancelled || isStopCancelled {
+				checkSec = scheduledSec
+			}
+			if checkSec < refSec-pastPassageGraceSec {
+				return TrainPassage{}, false
+			}
+		}
+
+		typeKey, typeLabel := MapProductType(pPr)
+		delayMin, status, statusText := computePassageStatus(delaySec, isFullCancelled, isStopCancelled)
+		subStation := ""
+		if isMultiUIC {
+			subStation = extractSubStationLabel(rawData.Noms[pS], station.Name)
+		}
+
+		return TrainPassage{
+			TrainNumber:        strings.TrimSpace(pN),
+			Type:               typeKey,
+			TypeLabel:          typeLabel,
+			Direction:          direction,
+			OriginUIC:          pO,
+			OriginName:         getStationName(pO),
+			DestinationUIC:     pDe,
+			DestinationName:    getStationName(pDe),
+			ScheduledTime:      FormatSecondsToHHMM(scheduledSec),
+			EstimatedTime:      FormatSecondsToHHMM(estimatedSec),
+			DelayMinutes:       delayMin,
+			Track:              strings.TrimSpace(pV),
+			SubStation:         subStation,
+			Status:             status,
+			StatusText:         statusText,
+			RawTimestamp:       int64(scheduledSec),
+			EffectiveTimestamp: int64(estimatedSec),
+		}, true
 	}
 
 	for _, p := range rawData.Passages {
-		typeKey, typeLabel := MapProductType(p.Pr)
-		isCancelled := p.An == 1
+		// Exclure les trains ayant déjà quitté ou desservi la gare (p == 1)
+		if p.P == 1 {
+			continue
+		}
+		isFullCancelled := p.An == 1
+		isStopCancelled := p.X == 1 && !isFullCancelled
 
-		// Est-ce un départ depuis cette gare ?
+		// Départ depuis cette gare
 		if p.D != nil {
-			scheduledSec := *p.D
 			delaySec := 0
 			if p.Rd != nil {
 				delaySec = *p.Rd
 			}
-			delayMin := delaySec / 60
-
-			estimatedSec := scheduledSec + delaySec
-			status := "ON_TIME"
-			statusText := "À l'heure"
-
-			if isCancelled {
-				status = "CANCELLED"
-				statusText = "Supprimé"
-			} else if delayMin > 0 {
-				status = "DELAYED"
-				statusText = fmt.Sprintf("Retard %d min", delayMin)
-			} else if delayMin < -1 {
-				statusText = fmt.Sprintf("Avance %d min", -delayMin)
+			if passage, ok := buildPassage("departure", *p.D, delaySec, p.N, p.Pr, p.O, p.De, p.S, p.V, isFullCancelled, isStopCancelled); ok {
+				timetable.Departures = append(timetable.Departures, passage)
 			}
-
-			passage := TrainPassage{
-				TrainNumber:     p.N,
-				Type:            typeKey,
-				TypeLabel:       typeLabel,
-				Direction:       "departure",
-				OriginUIC:       p.O,
-				OriginName:      getStationName(p.O),
-				DestinationUIC:  p.De,
-				DestinationName: getStationName(p.De),
-				ScheduledTime:   FormatSecondsToHHMM(scheduledSec),
-				EstimatedTime:   FormatSecondsToHHMM(estimatedSec),
-				DelayMinutes:    delayMin,
-				Track:           p.V,
-				Status:          status,
-				StatusText:      statusText,
-				RawTimestamp:    int64(scheduledSec),
-			}
-			timetable.Departures = append(timetable.Departures, passage)
 		}
 
-		// Est-ce une arrivée dans cette gare ?
+		// Arrivée dans cette gare
 		if p.A != nil {
-			scheduledSec := *p.A
 			delaySec := 0
 			if p.Ra != nil {
 				delaySec = *p.Ra
 			}
-			delayMin := delaySec / 60
-
-			estimatedSec := scheduledSec + delaySec
-			status := "ON_TIME"
-			statusText := "À l'heure"
-
-			if isCancelled {
-				status = "CANCELLED"
-				statusText = "Supprimé"
-			} else if delayMin > 0 {
-				status = "DELAYED"
-				statusText = fmt.Sprintf("Retard %d min", delayMin)
-			} else if delayMin < -1 {
-				statusText = fmt.Sprintf("Avance %d min", -delayMin)
+			if passage, ok := buildPassage("arrival", *p.A, delaySec, p.N, p.Pr, p.O, p.De, p.S, p.V, isFullCancelled, isStopCancelled); ok {
+				timetable.Arrivals = append(timetable.Arrivals, passage)
 			}
-
-			passage := TrainPassage{
-				TrainNumber:     p.N,
-				Type:            typeKey,
-				TypeLabel:       typeLabel,
-				Direction:       "arrival",
-				OriginUIC:       p.O,
-				OriginName:      getStationName(p.O),
-				DestinationUIC:  p.De,
-				DestinationName: getStationName(p.De),
-				ScheduledTime:   FormatSecondsToHHMM(scheduledSec),
-				EstimatedTime:   FormatSecondsToHHMM(estimatedSec),
-				DelayMinutes:    delayMin,
-				Track:           p.V,
-				Status:          status,
-				StatusText:      statusText,
-				RawTimestamp:    int64(scheduledSec),
-			}
-			timetable.Arrivals = append(timetable.Arrivals, passage)
 		}
 	}
 
-	// Trier par heure chronologique
-	sort.Slice(timetable.Departures, func(i, j int) bool {
-		return timetable.Departures[i].RawTimestamp < timetable.Departures[j].RawTimestamp
-	})
-	sort.Slice(timetable.Arrivals, func(i, j int) bool {
-		return timetable.Arrivals[i].RawTimestamp < timetable.Arrivals[j].RawTimestamp
-	})
+	sortPassages := func(list []TrainPassage) {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].EffectiveTimestamp != list[j].EffectiveTimestamp {
+				return list[i].EffectiveTimestamp < list[j].EffectiveTimestamp
+			}
+			if list[i].RawTimestamp != list[j].RawTimestamp {
+				return list[i].RawTimestamp < list[j].RawTimestamp
+			}
+			return list[i].TrainNumber < list[j].TrainNumber
+		})
+	}
+	sortPassages(timetable.Departures)
+	sortPassages(timetable.Arrivals)
 
 	// Sauvegarde en cache (avec purge si capacité atteinte)
 	c.cacheMu.Lock()
@@ -356,25 +401,39 @@ func (c *APIClient) FetchStationTimetable(uic string) (*StationTimetable, error)
 	return timetable, nil
 }
 
+// RawTrainStop représente un arrêt brut issu du tableau "ar" de sncf.json
+type RawTrainStop struct {
+	S  string `json:"s"`  // Code UIC de la gare
+	A  *int   `json:"a"`  // Arrivée prévue (s depuis minuit Paris)
+	D  *int   `json:"d"`  // Départ prévu (s depuis minuit Paris)
+	Ra *int   `json:"ra"` // Retard arrivée (s)
+	Rd *int   `json:"rd"` // Retard départ (s)
+	V  string `json:"v"`  // Voie / Quai
+	P  int    `json:"p"`  // 1 si déjà passé
+	X  int    `json:"x"`  // 1 si arrêt supprimé
+}
+
 // RawSNCFGlobalFeed représente le flux brut national de sncf.json
 type RawSNCFGlobalFeed struct {
-	Source           string `json:"source"`
-	DonneeDu         string `json:"donnee_du"`
-	NbTrains         int    `json:"nb_trains"`
-	NbAnnules        int    `json:"nb_annules"`
-	NbEnRetard5min   int    `json:"nb_en_retard_5min"`
-	NbALHeure        int    `json:"nb_a_l_heure"`
-	RetardMedianS    int    `json:"retard_median_s"`
-	RetardMaxS       int    `json:"retard_max_s"`
-	Trains           map[string]struct {
-		P  string `json:"p"`  // Produit
-		O  string `json:"o"`  // Origine UIC
-		On string `json:"on"` // Origine Nom
-		De string `json:"de"` // Dest UIC
-		Dn string `json:"dn"` // Dest Nom
-		T  int64  `json:"t"`  // Timestamp de mise à jour
-		R  int    `json:"r"`  // Retard (secondes)
-		An int    `json:"an"` // Annulé
+	Source         string `json:"source"`
+	DonneeDu       string `json:"donnee_du"`
+	NbTrains       int    `json:"nb_trains"`
+	NbAnnules      int    `json:"nb_annules"`
+	NbEnRetard5min int    `json:"nb_en_retard_5min"`
+	NbALHeure      int    `json:"nb_a_l_heure"`
+	RetardMedianS  int    `json:"retard_median_s"`
+	RetardMaxS     int    `json:"retard_max_s"`
+	Trains         map[string]struct {
+		P  string         `json:"p"`  // Produit
+		O  string         `json:"o"`  // Origine UIC
+		On string         `json:"on"` // Origine Nom
+		De string         `json:"de"` // Dest UIC
+		Dn string         `json:"dn"` // Dest Nom
+		T  int64          `json:"t"`  // Timestamp de mise à jour
+		R  int            `json:"r"`  // Retard (secondes)
+		An int            `json:"an"` // Annulé
+		J  string         `json:"j"`  // Jour de circulation (YYYY-MM-DD)
+		Ar []RawTrainStop `json:"ar"` // Liste ordonnée des arrêts
 	} `json:"trains"`
 }
 

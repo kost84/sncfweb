@@ -286,4 +286,12 @@
     .col-type, .col-train {
         display: none;
     }
+
+    .mobile-train-num {
+        display: block;
+    }
+
+    .track-hall {
+        font-size: 9px;
+    }
 }

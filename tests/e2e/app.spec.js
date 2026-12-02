@@ -45,6 +45,11 @@ test.describe('VOIE WEB E2E', () => {
     await expect(drawer).toBeVisible();
     await expect(page.locator('#drawerTrainTitle')).toContainText(sampleNum);
     await expect(page.locator('.leaflet-overlay-pane canvas')).toHaveCount(1);
+    const hasStops = await page.evaluate(() => {
+      const t = window.TrainMap.selectedTrain;
+      return !t || !t.stops || t.stops.length === 0 || document.querySelectorAll('.drawer-stops-list .drawer-stop-item').length > 0;
+    });
+    expect(hasStops).toBe(true);
 
     const followBtn = page.locator('#btnToggleFollow');
     await expect(followBtn).toContainText('Suivi Caméra Actif');
@@ -98,6 +103,34 @@ test.describe('VOIE WEB E2E', () => {
     await page.press('#stationSearchInput', 'ArrowDown');
     await page.press('#stationSearchInput', 'Enter');
     await expect(page.locator('#boardStationName')).toContainText('Lyon');
+    await expect(page.locator('#boardSyncTime')).toContainText('(Paris)');
+
+    const clockDeltaOk = await page.evaluate(() => {
+      const shown = document.getElementById('liveClock').textContent.trim();
+      const parts = shown.split(':').map(Number);
+      if (parts.length !== 3 || parts.some(isNaN)) return false;
+      const shownSec = parts[0] * 3600 + parts[1] * 60 + parts[2];
+      const paris = window.LiveSNCF.getParisNowParts(new Date());
+      let diff = Math.abs(shownSec - paris.secondsSinceMidnight);
+      if (diff > 43200) diff = 86400 - diff;
+      return diff <= 10;
+    });
+    expect(clockDeltaOk).toBe(true);
+  });
+
+  test('clic matricule depuis panneau de gare ouvre le suivi train', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.TrainMap && window.TrainMap.allTrains && window.TrainMap.allTrains.length > 0, { timeout: 20000 });
+    await page.click('#btnViewBoard');
+    await page.waitForSelector('#boardSyncTime', { timeout: 10000 });
+    const hasTrackable = await page.locator('#boardTableBody .board-train-link').count();
+    if (hasTrackable > 0) {
+      const firstBtn = page.locator('#boardTableBody .board-train-link').first();
+      const num = (await firstBtn.getAttribute('data-train')) || '';
+      await firstBtn.click();
+      await expect(page.locator('#trainDetailsDrawer')).toBeVisible();
+      await expect(page.locator('#drawerTrainTitle')).toContainText(num);
+    }
   });
 
   test('indicateur hors ligne lorsque la connexion est coupée', async ({ page, context }) => {
@@ -141,10 +174,16 @@ test.describe('VOIE WEB E2E', () => {
     expect(metrics.refRight).toBeLessThanOrEqual(375);
   });
 
-  test('HTML statique brut sans {{ ni bandeau démo', async () => {
+  test('HTML statique brut sans {{ ni mode démo et CSP temps réel valide', async () => {
     const rawHtml = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
+    const boardsJs = fs.readFileSync(path.resolve(__dirname, '../../web/js/boards.js'), 'utf8');
+    const appJs = fs.readFileSync(path.resolve(__dirname, '../../web/js/app.js'), 'utf8');
     expect(rawHtml).not.toContain('{{');
     expect(rawHtml).not.toContain('}}');
     expect(rawHtml).not.toContain('demoBanner');
+    expect(rawHtml).toContain('https://api.trainnomade.fr');
+    expect(rawHtml.toLowerCase()).not.toContain('mode démo');
+    expect(boardsJs.toLowerCase()).not.toContain('mode démo');
+    expect(appJs.toLowerCase()).not.toContain('mode démo');
   });
 });

@@ -92,8 +92,12 @@ func TestMapProductType(t *testing.T) {
 	}{
 		{"highSpeedRail", "TGV", "TGV INOUI / OUIGO"},
 		{"tgv", "TGV", "TGV INOUI / OUIGO"},
+		{"inOui", "TGV", "TGV INOUI / OUIGO"},
 		{"regionalRail", "TER", "TER Régional"},
+		{"interregionalRail", "TER", "TER Interrégional"},
+		{"railShuttle", "TER", "TER Régional"},
 		{"suburbanRailway", "TRANSILIEN", "RER / Transilien"},
+		{"tramTrain", "TRANSILIEN", "Tram-Train / Périurbain"},
 		{"longDistance", "INTERCITES", "Intercités"},
 		{"autre", "TRAIN", "Train Voyageurs"},
 	}
@@ -220,30 +224,30 @@ func TestFetchStationTimetable_ExpiredCacheFallbackAndTTL45s(t *testing.T) {
 		Source:  "stale-cache",
 	}
 
-	// 1. Cache âgé de 40s (< 45s) -> doit être servi depuis le cache sans appel HTTP
+	// 1. Cache âgé de (TTL - 5s) -> doit être servi depuis le cache sans appel HTTP
 	client.cacheMu.Lock()
 	client.cache[queryCode] = cachedTimetable{
 		data:      staleTT,
-		timestamp: time.Now().Add(-40 * time.Second),
+		timestamp: time.Now().Add(-(stationCacheTTL - 5*time.Second)),
 	}
 	client.cacheMu.Unlock()
 
 	got, err := client.FetchStationTimetable(testUIC)
 	if err != nil {
-		t.Fatalf("Erreur inattendue avec cache valide (40s): %v", err)
+		t.Fatalf("Erreur inattendue avec cache valide (< TTL): %v", err)
 	}
 	if got.Source != "stale-cache" {
-		t.Errorf("Attendu données en cache (<45s), got %q", got.Source)
+		t.Errorf("Attendu données en cache (< TTL), got %q", got.Source)
 	}
 	if hits.Load() != 0 {
-		t.Errorf("Aucun appel HTTP attendu quand le cache < 45s, hits=%d", hits.Load())
+		t.Errorf("Aucun appel HTTP attendu quand le cache < TTL, hits=%d", hits.Load())
 	}
 
-	// 2. Cache expiré (46s >= 45s) + upstream en HTTP 429 -> fallback sur le cache expiré
+	// 2. Cache expiré (TTL + 1s) + upstream en HTTP 429 -> fallback sur le cache expiré
 	client.cacheMu.Lock()
 	client.cache[queryCode] = cachedTimetable{
 		data:      staleTT,
-		timestamp: time.Now().Add(-46 * time.Second),
+		timestamp: time.Now().Add(-(stationCacheTTL + time.Second)),
 	}
 	client.cacheMu.Unlock()
 	statusCode.Store(http.StatusTooManyRequests)
@@ -454,5 +458,197 @@ func TestFindRailCorridorWaypoints_AllMajorAxes(t *testing.T) {
 				t.Errorf("Position interpolée hors France métropolitaine: %.4f, %.4f", lat, lon)
 			}
 		})
+	}
+}
+
+func TestParisTimeAndFormatDelayMinutes(t *testing.T) {
+	if got := ParisLocation().String(); got != "Europe/Paris" {
+		t.Errorf("Fuseau horaire attendu Europe/Paris, obtenu %q", got)
+	}
+
+	// 2026-12-02T19:30:00Z = 20:30:00 CET (Europe/Paris)
+	utcT := time.Date(2026, 12, 2, 19, 30, 15, 0, time.UTC)
+	if sec := ParisSecondsSinceMidnight(utcT); sec != 20*3600+30*60+15 {
+		t.Errorf("ParisSecondsSinceMidnight(19:30:15Z) = %d, attendu %d", sec, 20*3600+30*60+15)
+	}
+
+	delayCases := []struct {
+		min  int
+		want string
+	}{
+		{0, "0 min"},
+		{10, "10 min"},
+		{60, "1h00"},
+		{65, "1h05"},
+	}
+	for _, dc := range delayCases {
+		if got := FormatDelayMinutes(dc.min); got != dc.want {
+			t.Errorf("FormatDelayMinutes(%d) = %q, attendu %q", dc.min, got, dc.want)
+		}
+	}
+}
+
+func TestFetchStationTimetable_FilteringTracksAndFRSort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// maintenant_s = 50000 (13:53:20)
+		_, _ = w.Write([]byte(`{
+			"source": "test-live",
+			"donnee_du": "2026-12-02T12:53:20Z",
+			"maintenant_s": 50000,
+			"noms": {
+				"87686006": "Paris - Gare de Lyon - Hall 1 & 2",
+				"87686030": "Paris - Gare de Lyon - Banlieue",
+				"87751008": "Marseille Saint-Charles",
+				"87723197": "Lyon Part-Dieu",
+				"87681007": "Corbeil-Essonnes"
+			},
+			"passages": [
+				{"n": "6101", "d": 49500, "v": "11", "p": 1, "pr": "highSpeedRail", "o": "87686006", "de": "87751008", "s": "87686006"},
+				{"n": "6103", "d": 49400, "rd": 0, "v": "9", "p": 0, "pr": "highSpeedRail", "o": "87686006", "de": "87751008", "s": "87686006"},
+				{"n": "6105", "d": 49400, "rd": 1200, "v": "15", "p": 0, "pr": "highSpeedRail", "o": "87686006", "de": "87751008", "s": "87686006"},
+				{"n": "155011", "d": 50400, "v": "2", "p": 0, "pr": "suburbanRailway", "o": "87686030", "de": "87681007", "s": "87686030"},
+				{"n": "6621", "d": 50200, "v": "", "p": 0, "x": 1, "pr": "highSpeedRail", "o": "87686006", "de": "87723197", "s": "87686006"}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	client := NewAPIClient()
+	client.baseURL = srv.URL
+
+	tt, err := client.FetchStationTimetable("87686006")
+	if err != nil {
+		t.Fatalf("FetchStationTimetable erreur: %v", err)
+	}
+
+	// 6101 (p=1) et 6103 (passé sans retard) doivent être filtrés -> 3 départs restants : 6621 (50200), 155011 (50400), 6105 (49400+1200=50600)
+	if len(tt.Departures) != 3 {
+		t.Fatalf("Attendu 3 départs à venir, obtenu %d: %+v", len(tt.Departures), tt.Departures)
+	}
+	if tt.Departures[0].TrainNumber != "6621" || tt.Departures[0].Status != "CANCELLED" || tt.Departures[0].StatusText != "Arrêt supprimé" {
+		t.Errorf("Premier départ attendu 6621 (Arrêt supprimé), obtenu %+v", tt.Departures[0])
+	}
+	if tt.Departures[1].TrainNumber != "155011" || tt.Departures[1].Track != "2" || tt.Departures[1].SubStation != "Banlieue" {
+		t.Errorf("Deuxième départ attendu 155011 voie 2 Banlieue, obtenu %+v", tt.Departures[1])
+	}
+	if tt.Departures[2].TrainNumber != "6105" || tt.Departures[2].Track != "15" || tt.Departures[2].DelayMinutes != 20 || tt.Departures[2].StatusText != "Retard +20 min" {
+		t.Errorf("Troisième départ attendu 6105 voie 15 Retard +20 min, obtenu %+v", tt.Departures[2])
+	}
+}
+
+func TestBuildLiveTrainsFromFeed_RealMatriculesAndStops(t *testing.T) {
+	sm := GetStationManager()
+	// 15:00:00 heure de Paris (54000 s)
+	now := time.Date(2026, 12, 2, 15, 0, 0, 0, ParisLocation())
+
+	intPtr := func(v int) *int { return &v }
+
+	feed := &RawSNCFGlobalFeed{
+		DonneeDu: "2026-12-02T14:00:00Z",
+		Trains: map[string]struct {
+			P  string         `json:"p"`
+			O  string         `json:"o"`
+			On string         `json:"on"`
+			De string         `json:"de"`
+			Dn string         `json:"dn"`
+			T  int64          `json:"t"`
+			R  int            `json:"r"`
+			An int            `json:"an"`
+			J  string         `json:"j"`
+			Ar []RawTrainStop `json:"ar"`
+		}{
+			// TGV 9830 Bruxelles-Midi -> Marseille Saint-Charles (en circulation entre Lille et Lyon)
+			"9830": {
+				P: "highSpeedRail", O: "88140010", On: "Bruxelles-Midi / Brussel-Zuid",
+				De: "87751008", Dn: "Marseille Saint-Charles", R: 600,
+				Ar: []RawTrainStop{
+					{S: "88140010", D: intPtr(47820), P: 1},
+					{S: "87286013", A: intPtr(49860), D: intPtr(50460), V: "45", P: 1},
+					{S: "87723197", A: intPtr(57600), D: intPtr(57900), Rd: intPtr(600), Ra: intPtr(600), V: "C"},
+					{S: "87751008", A: intPtr(64200), Ra: intPtr(600), V: "A"},
+				},
+			},
+			// Train RER RATP EMUE43
+			"EMUE43": {
+				P: "suburbanRailway", O: "87758607", On: "Châtelet - Les Halles",
+				De: "87758029", Dn: "Nanterre - Préfecture", R: 0,
+				Ar: []RawTrainStop{
+					{S: "87758607", D: intPtr(53820), V: "3", P: 1},
+					{S: "87758011", A: intPtr(54120), D: intPtr(54180), V: "2"},
+					{S: "87758029", A: intPtr(54360), V: "1"},
+				},
+			},
+			// Train couplé
+			"126676-126677": {
+				P: "suburbanRailway", O: "87686030", On: "Paris Gare de Lyon Banlieue",
+				De: "87682005", Dn: "Melun", R: 0,
+				Ar: []RawTrainStop{
+					{S: "87686030", D: intPtr(54300), V: "4"},
+					{S: "87682005", A: intPtr(56400), V: "2"},
+				},
+			},
+			// Train purement étranger (doit être filtré)
+			"9999": {
+				P: "local", O: "85030007", On: "Zürich HB",
+				De: "85010082", Dn: "Genève Cornavin",
+				Ar: []RawTrainStop{
+					{S: "85030007", D: intPtr(53000), P: 1},
+					{S: "85010082", A: intPtr(56000)},
+				},
+			},
+			// Train déjà arrivé (tous p=1 -> doit être filtré)
+			"6201": {
+				P: "highSpeedRail", O: "87686006", On: "Paris Gare de Lyon",
+				De: "87723197", Dn: "Lyon Part-Dieu",
+				Ar: []RawTrainStop{
+					{S: "87686006", D: intPtr(40000), P: 1},
+					{S: "87723197", A: intPtr(47200), P: 1},
+				},
+			},
+		},
+	}
+
+	trains, stats := buildLiveTrainsFromFeed(feed, sm, now)
+	if len(trains) != 3 {
+		t.Fatalf("Attendu 3 trains actifs touchant la France, obtenu %d: %+v", len(trains), trains)
+	}
+	if stats.TotalTrains != 3 || stats.DelayedTrains != 1 || stats.OnTimeTrains != 2 {
+		t.Errorf("Stats inattendues: %+v", stats)
+	}
+
+	var t9830 *TrainLivePosition
+	var tCoupled *TrainLivePosition
+	for i := range trains {
+		if trains[i].TrainNumber == "9830" {
+			t9830 = &trains[i]
+		}
+		if trains[i].TrainNumber == "126676-126677" {
+			tCoupled = &trains[i]
+		}
+	}
+	if t9830 == nil {
+		t.Fatalf("TGV 9830 Bruxelles -> Marseille manquant !")
+	}
+	if t9830.NextStopName != "Lyon Part-Dieu" || t9830.NextStopTrack != "C" {
+		t.Errorf("Prochain arrêt 9830 attendu Lyon Part-Dieu Voie C, obtenu %q Voie %q", t9830.NextStopName, t9830.NextStopTrack)
+	}
+	if len(t9830.Stops) != 4 || t9830.DelayMinutes != 10 {
+		t.Errorf("Stops/retard 9830 inattendus: stops=%d delay=%d", len(t9830.Stops), t9830.DelayMinutes)
+	}
+	if tCoupled == nil || !tCoupled.IsStationary {
+		t.Errorf("Train couplé 126676-126677 attendu à quai avant départ (IsStationary=true), obtenu %+v", tCoupled)
+	}
+
+	// Vérifier la recherche insensible à la casse et par segment couplé via TrainTracker
+	tt := &TrainTracker{sm: sm, cachedTrains: trains}
+	if got, ok := tt.GetTrainByNumber("9830"); !ok || got.TrainNumber != "9830" {
+		t.Errorf("GetTrainByNumber(9830) échoué: ok=%v", ok)
+	}
+	if got, ok := tt.GetTrainByNumber("126676"); !ok || got.TrainNumber != "126676-126677" {
+		t.Errorf("GetTrainByNumber(126676) couplé échoué: ok=%v, got=%q", ok, got.TrainNumber)
+	}
+	if got, ok := tt.GetTrainByNumber("emue43"); !ok || got.TrainNumber != "EMUE43" {
+		t.Errorf("GetTrainByNumber(emue43) insensible à la casse échoué: ok=%v", ok)
 	}
 }

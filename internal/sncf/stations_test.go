@@ -122,3 +122,48 @@ func TestDefaultStationManagerVilleQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeSegmentAndQueryUIC(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"B;A", "A"},
+		{"A;A", "A"},
+		{"A;B;A", "A"},
+		{"B;C", "B"},
+		{"c", "C"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := normalizeSegment(tc.in); got != tc.want {
+			t.Errorf("normalizeSegment(%q) = %q, attendu %q", tc.in, got, tc.want)
+		}
+	}
+
+	merged := mergeQueryUICs("87384008,87384003", "87384008", " 87384003 ; 87686006 ")
+	if merged != "87384008,87384003,87686006" {
+		t.Errorf("mergeQueryUICs = %q, attendu '87384008,87384003,87686006'", merged)
+	}
+}
+
+func TestDefaultRATPAndForeignHubs(t *testing.T) {
+	sm := GetStationManager()
+
+	// Châtelet - Les Halles (RATP RER) doit être résolvable
+	chatelet, ok := sm.GetStationByUIC("87758607")
+	if !ok || chatelet.Lat == 0 || chatelet.Foreign {
+		t.Fatalf("Châtelet-Les Halles (87758607) attendu avec coordonnées françaises, obtenu %+v (ok=%v)", chatelet, ok)
+	}
+
+	// Bruxelles-Midi doit être résolvable comme hub étranger, mais absent des recherches françaises
+	bruxelles, ok := sm.GetStationByUIC("88140010")
+	if !ok || !bruxelles.Foreign || bruxelles.Lat == 0 {
+		t.Fatalf("Bruxelles-Midi (88140010) attendu comme hub étranger avec coordonnées, obtenu %+v (ok=%v)", bruxelles, ok)
+	}
+	for _, s := range sm.SearchStations("Bruxelles-Midi", 5) {
+		if s.UIC == "88140010" || s.Foreign {
+			t.Errorf("Un hub étranger ne doit pas apparaître dans l'annuaire français: %+v", s)
+		}
+	}
+}

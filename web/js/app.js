@@ -1,6 +1,6 @@
 /**
  * VOIE WEB - app.js
- * Orchestrateur principal de l'application frontend
+ * Orchestrateur principal de l'application frontend (100% temps réel)
  */
 
 window.App = {
@@ -10,9 +10,10 @@ window.App = {
     searchDebounce: null,
     sseSource: null,
     sseConnected: false,
+    sseEverConnected: false,
     fallbackInterval: null,
     isStaticHost: window.location.hostname.endsWith('github.io'),
-    snapshotTime: null,
+    backendAvailable: !window.location.hostname.endsWith('github.io'),
     favoriteStations: [],
     activeAutocompleteIdx: -1,
     currentStationMeta: {
@@ -23,8 +24,11 @@ window.App = {
     },
 
     init() {
-        console.log('[Agent 1 - Frontend] Initialisation de VOIE WEB...');
+        console.log('[Agent 1 - Frontend] Initialisation de VOIE WEB (Temps Réel Beta)...');
         this.hydrateFromServer();
+        if (window.LiveSNCF) {
+            LiveSNCF.ensureStationsLoaded();
+        }
         this.loadFavorites();
         this.renderFavoritesBar();
         this.bindFavorites();
@@ -39,21 +43,11 @@ window.App = {
         this.bindFilters();
         this.bindQuickStations();
 
-        // 1. Connexion au flux SSE en direct (Server-Sent Events)
+        // 1. Connexion au flux temps réel (SSE backend Go ou API SNCF directe)
         this.connectSSE();
 
-        // 2. Fallback de sécurité / rafraîchissement périodique statique
+        // 2. Rafraîchissement périodique temps réel toutes les 30 secondes (hors SSE actif)
         this.startPollingFallback();
-    },
-
-    formatSnapshotTime(isoOrDate) {
-        const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
-        if (isNaN(d.getTime())) return '';
-        const dd = String(d.getDate()).padStart(2, '0');
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const hh = String(d.getHours()).padStart(2, '0');
-        const mi = String(d.getMinutes()).padStart(2, '0');
-        return `${dd}/${mm} à ${hh}:${mi}`;
     },
 
     bindOfflineEvents() {
@@ -69,9 +63,7 @@ window.App = {
                 if (banner) banner.hidden = true;
                 if (pill) pill.classList.remove('offline');
                 if (pillText) {
-                    pillText.textContent = this.isStaticHost
-                        ? 'DIRECT (WEB)'
-                        : (this.sseConnected ? 'SSE DIRECT' : 'DIRECT (WEB)');
+                    pillText.textContent = this.sseConnected ? 'SSE DIRECT' : 'DIRECT TEMPS RÉEL';
                 }
             }
         };
@@ -80,8 +72,11 @@ window.App = {
         window.addEventListener('online', () => {
             updateStatus(false);
             this.refreshLiveData(true);
-            if (!this.isStaticHost) {
+            if (!this.isStaticHost && this.backendAvailable) {
                 this.connectSSE();
+            }
+            if (typeof Boards !== 'undefined' && Boards.currentUIC) {
+                Boards.loadStationTimetable(Boards.currentUIC, Boards.currentStationName, true);
             }
         });
 
@@ -111,20 +106,17 @@ window.App = {
         });
     },
 
-    // Connexion au flux Server-Sent Events pour réception instantanée des positions
+    // Connexion au flux Server-Sent Events (si serveur Go actif) sinon temps réel direct
     connectSSE() {
         const pillText = document.getElementById('livePillText');
 
-        // Mode autonome statique (ex: GitHub Pages)
-        if (this.isStaticHost) {
-            console.log('[Agent 1 - Static] Environnement GitHub Pages détecté : bascule en mode autonome');
-            if (pillText && navigator.onLine !== false) pillText.textContent = 'DIRECT (WEB)';
+        if (this.isStaticHost || !this.backendAvailable) {
+            if (pillText && navigator.onLine !== false) pillText.textContent = 'DIRECT TEMPS RÉEL';
             this.refreshLiveData();
             return;
         }
 
         if (!window.EventSource) {
-            console.warn('[Agent 1 - SSE] EventSource non supporté, repli sur le polling standard');
             this.refreshLiveData();
             return;
         }
@@ -134,14 +126,14 @@ window.App = {
         }
 
         try {
-            console.log('[Agent 1 - SSE] Connexion au flux persistant /api/trains/stream...');
             this.sseSource = new EventSource('/api/trains/stream');
 
             this.sseSource.addEventListener('trains', (e) => {
                 try {
                     const data = JSON.parse(e.data);
                     this.sseConnected = true;
-                    this.snapshotTime = null;
+                    this.sseEverConnected = true;
+                    this.backendAvailable = true;
                     if (data && data.trains) {
                         this.liveTrains = data.trains;
                         TrainMap.updateTrains(this.liveTrains);
@@ -157,29 +149,37 @@ window.App = {
 
             this.sseSource.onerror = () => {
                 this.sseConnected = false;
-                if (pillText && navigator.onLine !== false) pillText.textContent = 'DIRECT (WEB)';
+                if (!this.sseEverConnected) {
+                    // Hébergement statique sans backend Go : fermer SSE et basculer sur l'API directe
+                    this.backendAvailable = false;
+                    if (this.sseSource) {
+                        this.sseSource.close();
+                        this.sseSource = null;
+                    }
+                }
+                if (pillText && navigator.onLine !== false) pillText.textContent = 'DIRECT TEMPS RÉEL';
                 this.refreshLiveData(true);
             };
 
             this.sseSource.onopen = () => {
-                console.log('[Agent 1 - SSE] Flux SSE connecté');
                 this.sseConnected = true;
+                this.sseEverConnected = true;
+                this.backendAvailable = true;
                 if (pillText && navigator.onLine !== false) pillText.textContent = 'SSE DIRECT';
             };
         } catch (err) {
-            console.error('[Agent 1 - SSE] Impossible d\'établir la connexion SSE:', err);
+            this.backendAvailable = false;
             this.refreshLiveData();
         }
     },
 
     startPollingFallback() {
         if (this.fallbackInterval) clearInterval(this.fallbackInterval);
-        const intervalMs = this.isStaticHost ? 120000 : 25000;
         this.fallbackInterval = setInterval(() => {
-            if (this.isStaticHost || !this.sseConnected) {
+            if (!this.sseConnected) {
                 this.refreshLiveData(true);
             }
-        }, intervalMs);
+        }, 30000);
     },
 
     // Hydratation immédiate depuis le rendu serveur dynamique
@@ -192,11 +192,11 @@ window.App = {
                 this.updateKPIs(data.stats);
             }
         } catch (e) {
-            // Ignorer si pas de payload ou si statique
+            // Ignorer si pas de payload serveur
         }
     },
 
-    // Enregistrement PWA Service Worker (Cache offline & mode standalone)
+    // Enregistrement PWA Service Worker
     registerServiceWorker() {
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
@@ -220,7 +220,11 @@ window.App = {
         if (btnRefresh) {
             btnRefresh.addEventListener('click', () => {
                 btnRefresh.classList.add('loading');
-                this.refreshLiveData().then(() => {
+                const tasks = [this.refreshLiveData()];
+                if (typeof Boards !== 'undefined' && Boards.currentUIC) {
+                    tasks.push(Boards.loadStationTimetable(Boards.currentUIC, Boards.currentStationName, true));
+                }
+                Promise.allSettled(tasks).then(() => {
                     setTimeout(() => btnRefresh.classList.remove('loading'), 400);
                 });
             });
@@ -419,6 +423,41 @@ window.App = {
         });
     },
 
+    searchStationsLocally(query, limit = 8) {
+        const q = this.normalizeSearchStr(query);
+        if (!q) return [];
+        const tokens = q.split(' ').filter(Boolean);
+        const segRank = (seg) => (seg === 'A' ? 0 : seg === 'B' ? 1 : seg === 'C' ? 2 : 3);
+        const byNorm = new Map();
+
+        for (const s of this.allStationsCache) {
+            if (!s || !s.name) continue;
+            const norm = this.normalizeSearchStr(s.name);
+            if (!norm) continue;
+            let tier = -1;
+            if (norm === q || s.uic === query.trim()) {
+                tier = 0;
+            } else if (norm.startsWith(q)) {
+                tier = 1;
+            } else if (tokens.every(t => norm.includes(t))) {
+                const words = norm.split(' ');
+                tier = tokens.every(t => words.includes(t)) ? 2 : 3;
+            }
+            if (tier < 0) continue;
+
+            const candidate = { s, norm, tier, sr: segRank(s.segment) };
+            const prev = byNorm.get(norm);
+            if (!prev || candidate.tier < prev.tier || (candidate.tier === prev.tier && candidate.sr < prev.sr)) {
+                byNorm.set(norm, candidate);
+            }
+        }
+
+        return Array.from(byNorm.values())
+            .sort((a, b) => (a.tier - b.tier) || (a.sr - b.sr) || (a.norm.length - b.norm.length) || a.norm.localeCompare(b.norm))
+            .slice(0, limit)
+            .map(c => c.s);
+    },
+
     // --- Recherche de gares & Navigation clavier ---
     bindSearch() {
         const input = document.getElementById('stationSearchInput');
@@ -510,7 +549,7 @@ window.App = {
             this.searchDebounce = setTimeout(async () => {
                 try {
                     let results = [];
-                    if (!this.isStaticHost) {
+                    if (!this.isStaticHost && this.backendAvailable) {
                         try {
                             const resp = await fetch(`/api/stations?q=${encodeURIComponent(query)}&limit=8`);
                             if (resp.ok) {
@@ -518,16 +557,17 @@ window.App = {
                                 results = data.stations || [];
                             }
                         } catch (err) {
-                            // Repli sur le cache local
+                            // Repli sur l'annuaire local complet
                         }
                     }
 
-                    // Recherche locale normalisée (sans accents ni tirets) pour GitHub Pages / hors ligne
-                    if (results.length === 0 && this.allStationsCache.length > 0) {
-                        const q = this.normalizeSearchStr(query);
-                        results = this.allStationsCache
-                            .filter(s => s.name && this.normalizeSearchStr(s.name).includes(q))
-                            .slice(0, 8);
+                    if (results.length === 0) {
+                        if (this.allStationsCache.length === 0 && window.LiveSNCF) {
+                            this.allStationsCache = await LiveSNCF.ensureStationsLoaded();
+                        }
+                        if (this.allStationsCache.length > 0) {
+                            results = this.searchStationsLocally(query, 8);
+                        }
                     }
 
                     this.renderAutocomplete(results);
@@ -546,7 +586,6 @@ window.App = {
             });
         }
 
-        // Fermer le menu lors d'un clic extérieur
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.search-box-wrapper')) {
                 closeDropdown();
@@ -599,56 +638,48 @@ window.App = {
             input.removeAttribute('aria-activedescendant');
         }
 
-        this.currentStationMeta = { uic, name, lat: lat || null, lon: lon || null };
-        this.updateFavoriteButton(uic);
+        const resolvedUIC = (window.LiveSNCF && LiveSNCF.resolveQueryUIC)
+            ? LiveSNCF.resolveQueryUIC(uic)
+            : uic;
 
-        // Mettre à jour l'afficheur de gare
-        Boards.loadStationTimetable(uic, name);
+        this.currentStationMeta = { uic: resolvedUIC, name, lat: lat || null, lon: lon || null };
+        this.updateFavoriteButton(resolvedUIC);
 
-        // Si des coordonnées sont présentes, zoomer dessus sur la carte
+        Boards.loadStationTimetable(resolvedUIC, name);
+
         if (lat && lon) {
             TrainMap.flyToCoords(lat, lon, 12);
         }
 
-        // Basculer vers la vue panneau pour voir immédiatement les horaires de cette gare
         this.switchView('board');
     },
 
     async refreshLiveData(silent = false) {
+        const pillText = document.getElementById('livePillText');
         try {
             let data = null;
-            let fromSnapshot = false;
 
-            if (!this.isStaticHost) {
+            if (!this.isStaticHost && this.backendAvailable) {
                 try {
-                    const resp = await fetch('/api/trains/live');
+                    const resp = await fetch('/api/trains/live', { cache: 'no-store' });
                     if (resp.ok) {
                         data = await resp.json();
-                        this.snapshotTime = null;
+                    } else {
+                        this.backendAvailable = false;
                     }
                 } catch (e) {
-                    // Repli autonome sur snapshot
+                    this.backendAvailable = false;
                 }
             }
 
-            // Chargement autonome des données snapshot si environnement statique (GitHub Pages ou repli)
-            if (!data) {
-                const resp = await fetch(`data/trains.json?t=${Date.now()}`, { cache: 'no-store' });
-                if (resp.ok) {
-                    data = await resp.json();
-                    fromSnapshot = true;
+            if (!data && window.LiveSNCF) {
+                data = await LiveSNCF.fetchLiveTrains();
+                if (pillText && navigator.onLine !== false && !this.sseConnected) {
+                    pillText.textContent = 'DIRECT TEMPS RÉEL';
                 }
             }
 
             if (!data) return;
-
-            if (fromSnapshot) {
-                this.snapshotTime = data.generated_at || new Date().toISOString();
-                const syncEl = document.getElementById('boardSyncTime');
-                if (syncEl && this.snapshotTime && typeof Boards !== 'undefined' && Boards.currentUIC) {
-                    syncEl.textContent = `Données du ${this.formatSnapshotTime(this.snapshotTime)}`;
-                }
-            }
 
             this.liveTrains = data.trains || [];
             TrainMap.updateTrains(this.liveTrains);
@@ -669,9 +700,9 @@ window.App = {
         const elDelayed = document.getElementById('kpiDelayed');
         const elMaxDelay = document.getElementById('kpiMaxDelay');
 
-        if (elTotal) elTotal.textContent = stats.total_trains || '--';
-        if (elPunctuality) elPunctuality.textContent = `${stats.punctuality_rate || 0}%`;
-        if (elDelayed) elDelayed.textContent = stats.delayed_trains || '0';
+        if (elTotal) elTotal.textContent = stats.total_trains != null ? stats.total_trains : '--';
+        if (elPunctuality) elPunctuality.textContent = `${stats.punctuality_rate != null ? stats.punctuality_rate : 0}%`;
+        if (elDelayed) elDelayed.textContent = stats.delayed_trains != null ? stats.delayed_trains : '0';
         if (elMaxDelay) elMaxDelay.textContent = `${stats.max_delay_minutes || 0} min`;
     },
 
@@ -695,7 +726,6 @@ window.App = {
     }
 };
 
-// Démarrer l'application au chargement de la page
 document.addEventListener('DOMContentLoaded', () => {
     window.App.init();
 });

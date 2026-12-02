@@ -44,6 +44,12 @@ func TestDynamicHTMLRendering(t *testing.T) {
 	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Errorf("Content-Security-Policy attendu, obtenu %q", rr.Header().Get("Content-Security-Policy"))
 	}
+	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "https://api.trainnomade.fr") {
+		t.Errorf("CSP connect-src doit autoriser https://api.trainnomade.fr, obtenu %q", rr.Header().Get("Content-Security-Policy"))
+	}
+	if Version != "2.0.0-beta" {
+		t.Errorf("Version attendue 2.0.0-beta, obtenu %q", Version)
+	}
 
 	body := rr.Body.String()
 

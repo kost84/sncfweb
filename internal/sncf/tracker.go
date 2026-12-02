@@ -1,6 +1,7 @@
 package sncf
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -52,16 +53,21 @@ func GetTrainTracker() *TrainTracker {
 	return trackerInstance
 }
 
-// startBackgroundSync maintient les positions et statistiques à jour toutes les 60 secondes
+// startBackgroundSync maintient les positions et statistiques à jour toutes les 30 secondes
 func (tt *TrainTracker) startBackgroundSync() {
 	tt.RefreshData()
-	ticker := time.NewTicker(60 * time.Second)
+	go func() {
+		if tt.sm.WaitInitialLoad(30 * time.Second) {
+			tt.RefreshData()
+		}
+	}()
+	ticker := time.NewTicker(30 * time.Second)
 	for range ticker.C {
 		tt.RefreshData()
 	}
 }
 
-// RefreshData interroge l'API temps réel et recalcule les positions approximatives
+// RefreshData interroge l'API temps réel et recalcule les positions en heure de Paris
 func (tt *TrainTracker) RefreshData() {
 	feed, err := tt.client.FetchGlobalTrainsFeed()
 	if err != nil {
@@ -69,42 +75,331 @@ func (tt *TrainTracker) RefreshData() {
 		return
 	}
 
-	now := time.Now()
-	nowSec := (now.Hour()*3600 + now.Minute()*60 + now.Second())
+	now := NowParis()
+	liveList, stats := buildLiveTrainsFromFeed(feed, tt.sm, now)
 
-	var liveList []TrainLivePosition
+	tt.mu.Lock()
+	tt.cachedTrains = liveList
+	tt.cachedStats = stats
+	tt.lastUpdate = now
+	tt.mu.Unlock()
 
+	// Diffusion instantanée vers tous les clients SSE connectés
+	tt.broadcastSSE(liveList, stats)
+
+	log.Printf("[Agent 2 & 3 - Tracker] %d trains temps réel (Paris %s, Ponctualité: %.1f%%, %d à l'heure, %d retardés)",
+		stats.TotalTrains, now.Format("15:04:05"), stats.PunctualityRate, stats.OnTimeTrains, stats.DelayedTrains)
+}
+
+type resolvedStop struct {
+	station     Station
+	raw         RawTrainStop
+	arrEffSec   int
+	depEffSec   int
+	schedSec    int
+	hasArr      bool
+	hasDep      bool
+	delayMin    int
+	isPassed    bool
+	isCancelled bool
+}
+
+func resolveStopStation(sm *StationManager, uic, fallbackName string) (Station, bool) {
+	if uic != "" {
+		if st, ok := sm.GetStationByUIC(uic); ok && (st.Lat != 0 || st.Lon != 0) {
+			if fallbackName != "" && strings.HasPrefix(st.Name, "Gare SNCF") {
+				st.Name = fallbackName
+			}
+			return st, true
+		}
+	}
+	return Station{UIC: uic, Name: fallbackName}, false
+}
+
+func buildMultiStopPolyline(stops []Station) ([][2]float64, []int) {
+	if len(stops) == 0 {
+		return nil, nil
+	}
+	if len(stops) == 1 {
+		return [][2]float64{{stops[0].Lat, stops[0].Lon}}, []int{0}
+	}
+
+	fullPath := make([][2]float64, 0, len(stops)*6)
+	stopIdx := make([]int, len(stops))
+
+	appendPt := func(pt [2]float64) {
+		if len(fullPath) > 0 {
+			last := fullPath[len(fullPath)-1]
+			if math.Abs(last[0]-pt[0]) < 1e-6 && math.Abs(last[1]-pt[1]) < 1e-6 {
+				return
+			}
+		}
+		fullPath = append(fullPath, pt)
+	}
+
+	appendPt([2]float64{stops[0].Lat, stops[0].Lon})
+	stopIdx[0] = 0
+
+	for i := 0; i < len(stops)-1; i++ {
+		a, b := stops[i], stops[i+1]
+		distKm := haversineDistance(a.Lat, a.Lon, b.Lat, b.Lon)
+		if distKm > 20.0 {
+			wps := findRailCorridorWaypoints(a, b)
+			if len(wps) > 2 {
+				wps = SimplifyPath(wps, 150.0, 28)
+			}
+			for _, wp := range wps {
+				appendPt(wp)
+			}
+		}
+		appendPt([2]float64{b.Lat, b.Lon})
+		stopIdx[i+1] = len(fullPath) - 1
+	}
+
+	return fullPath, stopIdx
+}
+
+func positionOnPolyline(path [][2]float64, targetDistKm float64) (lat, lon, bearing float64) {
+	if len(path) == 0 {
+		return 0, 0, 0
+	}
+	if len(path) == 1 {
+		return path[0][0], path[0][1], 0
+	}
+
+	accum := 0.0
+	for i := 0; i < len(path)-1; i++ {
+		d := haversineDistance(path[i][0], path[i][1], path[i+1][0], path[i+1][1])
+		if accum+d >= targetDistKm || i == len(path)-2 {
+			ratio := 0.0
+			if d > 1e-6 {
+				ratio = (targetDistKm - accum) / d
+			}
+			if ratio < 0 {
+				ratio = 0
+			} else if ratio > 1 {
+				ratio = 1
+			}
+			lat = path[i][0] + (path[i+1][0]-path[i][0])*ratio
+			lon = path[i][1] + (path[i+1][1]-path[i][1])*ratio
+			bearing = calculateBearing(path[i][0], path[i][1], path[i+1][0], path[i+1][1])
+			return
+		}
+		accum += d
+	}
+
+	last := path[len(path)-1]
+	prev := path[len(path)-2]
+	return last[0], last[1], calculateBearing(prev[0], prev[1], last[0], last[1])
+}
+
+func buildLiveTrainsFromFeed(feed *RawSNCFGlobalFeed, sm *StationManager, now time.Time) ([]TrainLivePosition, NetworkStats) {
+	nowFR := now.In(ParisLocation())
+	todayFR := nowFR.Format("2006-01-02")
+	nowSec := ParisSecondsSinceMidnight(nowFR)
+	nowLabel := nowFR.Format("15:04:05")
+
+	if feed == nil {
+		return []TrainLivePosition{}, NetworkStats{PunctualityRate: 100.0, UpdatedAt: nowLabel}
+	}
+
+	liveList := make([]TrainLivePosition, 0, len(feed.Trains))
 	onTime := 0
 	delayed := 0
 	cancelled := 0
 	maxDelay := 0
 
 	for trainNum, t := range feed.Trains {
-		origStation, hasOrig := tt.sm.GetStationByUIC(t.O)
-		destStation, hasDest := tt.sm.GetStationByUIC(t.De)
-
-		// Si on ne trouve pas par UIC, vérifier si les noms sont fournis
-		if !hasOrig {
-			origStation.Name = t.On
-			origStation.UIC = t.O
-		}
-		if !hasDest {
-			destStation.Name = t.Dn
-			destStation.UIC = t.De
-		}
-
-		// Ne garder que les trains ayant des coordonnées d'au moins une gare connue ou déductible
-		if origStation.Lat == 0 && origStation.Lon == 0 {
+		cleanNum := strings.TrimSpace(trainNum)
+		if cleanNum == "" {
 			continue
 		}
-		if destStation.Lat == 0 && destStation.Lon == 0 {
-			// Si destination inconnue, estimer à proximité d'origine
-			destStation.Lat = origStation.Lat + 0.05
-			destStation.Lon = origStation.Lon + 0.05
+
+		// Vérifier si le train dessert ou traverse la France (au moins un arrêt français)
+		hasFrench := strings.HasPrefix(t.O, "87") || strings.HasPrefix(t.De, "87")
+		for _, ar := range t.Ar {
+			if strings.HasPrefix(ar.S, "87") {
+				hasFrench = true
+				break
+			}
+			if st, ok := sm.GetStationByUIC(ar.S); ok && !st.Foreign {
+				hasFrench = true
+				break
+			}
+		}
+		if !hasFrench {
+			continue
 		}
 
-		typeKey, typeLabel := MapProductType(t.P)
+		effNowSec := nowSec
+		if t.J != "" && t.J != todayFR && nowSec < 6*3600 {
+			effNowSec += 86400
+		}
+
 		isCancelled := t.An == 1
+
+		// Analyser la suite ordonnée des arrêts réels ("ar")
+		resolved := make([]resolvedStop, 0, len(t.Ar))
+		allStops := make([]TrainStop, 0, len(t.Ar))
+		firstDepSec := 0
+		lastArrSec := 0
+		anyPassed := false
+		allPassed := len(t.Ar) > 0
+
+		for idx, rawStop := range t.Ar {
+			ra, rd := 0, 0
+			if rawStop.Ra != nil {
+				ra = *rawStop.Ra
+			}
+			if rawStop.Rd != nil {
+				rd = *rawStop.Rd
+			}
+			hasArr := rawStop.A != nil
+			hasDep := rawStop.D != nil
+			arrEff := 0
+			depEff := 0
+			schedSec := 0
+			stopDelaySec := rd
+
+			if hasArr {
+				arrEff = *rawStop.A + ra
+				schedSec = *rawStop.A
+			}
+			if hasDep {
+				depEff = *rawStop.D + rd
+				schedSec = *rawStop.D
+			} else if hasArr {
+				stopDelaySec = ra
+			}
+
+			if idx == 0 {
+				if hasDep {
+					firstDepSec = depEff
+				} else if hasArr {
+					firstDepSec = arrEff
+				}
+			}
+			if hasArr {
+				lastArrSec = arrEff
+			} else if hasDep {
+				lastArrSec = depEff
+			}
+
+			if rawStop.P == 1 {
+				anyPassed = true
+			} else {
+				allPassed = false
+			}
+
+			fallbackName := ""
+			if rawStop.S == t.O && t.On != "" {
+				fallbackName = t.On
+			} else if rawStop.S == t.De && t.Dn != "" {
+				fallbackName = t.Dn
+			}
+			st, hasCoords := resolveStopStation(sm, rawStop.S, fallbackName)
+			stopName := st.Name
+			if stopName == "" {
+				if fallbackName != "" {
+					stopName = fallbackName
+				} else {
+					stopName = "Gare " + rawStop.S
+				}
+			}
+
+			stopDelayMin := stopDelaySec / 60
+			allStops = append(allStops, TrainStop{
+				UIC:           rawStop.S,
+				Name:          stopName,
+				ScheduledTime: FormatSecondsToHHMM(schedSec),
+				EstimatedTime: FormatSecondsToHHMM(schedSec + stopDelaySec),
+				DelayMinutes:  stopDelayMin,
+				Track:         strings.TrimSpace(rawStop.V),
+				Passed:        rawStop.P == 1,
+				Cancelled:     isCancelled || rawStop.X == 1,
+			})
+
+			if hasCoords {
+				resolved = append(resolved, resolvedStop{
+					station:     st,
+					raw:         rawStop,
+					arrEffSec:   arrEff,
+					depEffSec:   depEff,
+					schedSec:    schedSec,
+					hasArr:      hasArr,
+					hasDep:      hasDep,
+					delayMin:    stopDelayMin,
+					isPassed:    rawStop.P == 1,
+					isCancelled: isCancelled || rawStop.X == 1,
+				})
+			}
+		}
+
+		// Filtrer les trains déjà terminés ou trop lointains (> 30 min avant départ)
+		if len(t.Ar) > 0 {
+			if allPassed {
+				continue
+			}
+			if !isCancelled && lastArrSec > 0 && effNowSec > lastArrSec+pastPassageGraceSec {
+				continue
+			}
+			if !anyPassed && firstDepSec > 0 && effNowSec < firstDepSec-1800 {
+				continue
+			}
+		}
+
+		origStation, hasOrig := resolveStopStation(sm, t.O, t.On)
+		destStation, hasDest := resolveStopStation(sm, t.De, t.Dn)
+		if !hasOrig && len(resolved) > 0 {
+			origStation = resolved[0].station
+			hasOrig = true
+		}
+		if !hasDest && len(resolved) > 0 {
+			destStation = resolved[len(resolved)-1].station
+			hasDest = true
+		}
+		if !hasOrig || !hasDest || (origStation.Lat == 0 && origStation.Lon == 0) || (destStation.Lat == 0 && destStation.Lon == 0) {
+			continue
+		}
+
+		origName := origStation.Name
+		if t.On != "" {
+			origName = t.On
+		}
+		destName := destStation.Name
+		if t.Dn != "" {
+			destName = t.Dn
+		}
+
+		// Construire la liste des gares jalons entre origine et destination exactes
+		polyStations := make([]Station, 0, len(resolved)+2)
+		if len(resolved) == 0 {
+			polyStations = append(polyStations, origStation, destStation)
+		} else {
+			if haversineDistance(origStation.Lat, origStation.Lon, resolved[0].station.Lat, resolved[0].station.Lon) > 0.1 {
+				polyStations = append(polyStations, origStation)
+			}
+			for _, rs := range resolved {
+				polyStations = append(polyStations, rs.station)
+			}
+			lastResolved := resolved[len(resolved)-1].station
+			if haversineDistance(destStation.Lat, destStation.Lon, lastResolved.Lat, lastResolved.Lon) > 0.1 {
+				polyStations = append(polyStations, destStation)
+			}
+		}
+
+		fullPath, stopPointIdx := buildMultiStopPolyline(polyStations)
+		if len(fullPath) < 2 {
+			continue
+		}
+
+		cumDist := make([]float64, len(fullPath))
+		for i := 1; i < len(fullPath); i++ {
+			cumDist[i] = cumDist[i-1] + haversineDistance(fullPath[i-1][0], fullPath[i-1][1], fullPath[i][0], fullPath[i][1])
+		}
+		totalDistKm := cumDist[len(cumDist)-1]
+
+		typeKey, typeLabel := MapProductType(t.P)
 		delaySec := t.R
 		delayMin := delaySec / 60
 
@@ -115,23 +410,11 @@ func (tt *TrainTracker) RefreshData() {
 		} else {
 			onTime++
 		}
-
 		if delayMin > maxDelay {
 			maxDelay = delayMin
 		}
 
-		status := "A_L_HEURE"
-		statusText := "À l'heure"
-		if isCancelled {
-			status = "SUPPRIME"
-			statusText = "Train Supprimé"
-		} else if delayMin > 0 {
-			status = "RETARDE"
-			statusText = "Retard +" + formatMin(delayMin)
-		}
-
-		// Vitesse moyenne estimée selon le type de train
-		speedKmh := 140
+		speedKmh := 130
 		switch typeKey {
 		case "TGV":
 			speedKmh = 260
@@ -145,64 +428,162 @@ func (tt *TrainTracker) RefreshData() {
 			speedKmh = 270
 		}
 
-		// Calcul de la distance à vol d'oiseau
-		distKm := haversineDistance(origStation.Lat, origStation.Lon, destStation.Lat, destStation.Lon)
-		if distKm < 1 {
-			distKm = 10
+		var curLat, curLon, bearing, progress float64
+		var isStationary bool
+		var nextStopName, nextStopTime, nextStopTrack string
+
+		// Trouver le prochain arrêt non passé et non supprimé pour le tiroir
+		for _, s := range allStops {
+			if !s.Passed && !s.Cancelled {
+				nextStopName = s.Name
+				nextStopTime = s.EstimatedTime
+				nextStopTrack = s.Track
+				break
+			}
 		}
 
-		// Estimation de la progression (0.05 à 0.95)
-		// On calcule une durée théorique du trajet basée sur la distance et la vitesse
-		travelHours := distKm / float64(speedKmh)
-		travelSeconds := int(travelHours * 3600)
-		if travelSeconds < 900 {
-			travelSeconds = 900 // minimum 15 min
+		if len(resolved) >= 2 && totalDistKm > 0 {
+			// Décalage des indices si origStation a été préfixée
+			offset := 0
+			if len(polyStations) > len(resolved) && haversineDistance(polyStations[0].Lat, polyStations[0].Lon, resolved[0].station.Lat, resolved[0].station.Lon) > 0.05 {
+				offset = 1
+			}
+
+			if !anyPassed && firstDepSec > 0 && effNowSec < firstDepSec {
+				isStationary = true
+				progress = 0.0
+				curLat, curLon, bearing = positionOnPolyline(fullPath, 0)
+			} else {
+				prevIdx := 0
+				for i, rs := range resolved {
+					refT := rs.depEffSec
+					if !rs.hasDep {
+						refT = rs.arrEffSec
+					}
+					if rs.isPassed || (refT > 0 && refT <= effNowSec) {
+						prevIdx = i
+					}
+				}
+				if prevIdx >= len(resolved)-1 {
+					prevIdx = len(resolved) - 2
+				}
+				nextIdx := prevIdx + 1
+
+				prevStop := resolved[prevIdx]
+				nextStop := resolved[nextIdx]
+
+				segStart := prevStop.depEffSec
+				if !prevStop.hasDep {
+					segStart = prevStop.arrEffSec
+				}
+				if segStart == 0 {
+					segStart = firstDepSec
+				}
+				segEnd := nextStop.arrEffSec
+				if !nextStop.hasArr {
+					segEnd = nextStop.depEffSec
+				}
+
+				segRatio := 0.5
+				if segEnd > segStart {
+					segRatio = float64(effNowSec-segStart) / float64(segEnd-segStart)
+					if segRatio < 0 {
+						segRatio = 0
+					} else if segRatio > 1 {
+						segRatio = 1
+					}
+				}
+
+				dStart := cumDist[stopPointIdx[prevIdx+offset]]
+				dEnd := cumDist[stopPointIdx[nextIdx+offset]]
+				targetDist := dStart + segRatio*(dEnd-dStart)
+				progress = targetDist / totalDistKm
+				if progress < 0 {
+					progress = 0
+				} else if progress > 0.99 {
+					progress = 0.99
+				}
+				curLat, curLon, bearing = positionOnPolyline(fullPath, targetDist)
+			}
+		} else {
+			// Fallback uniquement si le flux ne contient pas d'arrêts détaillés
+			distKm := math.Max(10.0, totalDistKm)
+			travelSec := int((distKm / float64(speedKmh)) * 3600)
+			if travelSec < 900 {
+				travelSec = 900
+			}
+			progress = float64((int(t.T)+effNowSec)%travelSec) / float64(travelSec)
+			if progress < 0.05 {
+				progress = 0.05
+			} else if progress > 0.95 {
+				progress = 0.95
+			}
+			curLat, curLon, bearing = positionOnPolyline(fullPath, progress*totalDistKm)
 		}
 
-		// Calcul de progression basé sur le timestamp ou hachage temporel déterministe
-		// Cela permet un mouvement continu et réaliste du train sur les rails
-		timeSeed := (int(t.T) + nowSec) % travelSeconds
-		progress := float64(timeSeed) / float64(travelSeconds)
-		if progress < 0.05 {
-			progress = 0.05
-		}
-		if progress > 0.95 {
-			progress = 0.95
+		depTimeStr := ""
+		arrTimeStr := ""
+		if len(allStops) > 0 {
+			depTimeStr = allStops[0].ScheduledTime
+			arrTimeStr = allStops[len(allStops)-1].ScheduledTime
 		}
 
-		// Calcul des coordonnées intermédiaires avec corridors ferroviaires (LGV / Lignes classiques)
-		curLat, curLon, bearing, waypoints := interpolateRailPosition(origStation, destStation, progress)
+		status := "A_L_HEURE"
+		statusText := "À l'heure"
+		if isCancelled {
+			status = "SUPPRIME"
+			statusText = "Train supprimé"
+		} else if isStationary {
+			if delayMin > 0 {
+				status = "RETARDE"
+				statusText = fmt.Sprintf("Départ %s (+%s)", depTimeStr, FormatDelayMinutes(delayMin))
+			} else if depTimeStr != "" {
+				statusText = "Départ prévu " + depTimeStr
+			}
+		} else if delayMin > 0 {
+			status = "RETARDE"
+			statusText = "Retard +" + FormatDelayMinutes(delayMin)
+		}
 
-		trainPos := TrainLivePosition{
-			TrainNumber:    trainNum,
+		var waypoints [][2]float64
+		if len(fullPath) > 2 {
+			waypoints = SimplifyPath(fullPath[1:len(fullPath)-1], 120.0, 65)
+		}
+
+		liveList = append(liveList, TrainLivePosition{
+			TrainNumber:    cleanNum,
 			Product:        typeKey,
 			ProductLabel:   typeLabel,
 			OriginUIC:      origStation.UIC,
-			OriginName:     origStation.Name,
-			OriginLat:      origStation.Lat,
-			OriginLon:      origStation.Lon,
+			OriginName:     origName,
+			OriginLat:      math.Round(origStation.Lat*100000) / 100000,
+			OriginLon:      math.Round(origStation.Lon*100000) / 100000,
 			DestUIC:        destStation.UIC,
-			DestName:       destStation.Name,
-			DestLat:        destStation.Lat,
-			DestLon:        destStation.Lon,
+			DestName:       destName,
+			DestLat:        math.Round(destStation.Lat*100000) / 100000,
+			DestLon:        math.Round(destStation.Lon*100000) / 100000,
 			CurrentLat:     math.Round(curLat*100000) / 100000,
 			CurrentLon:     math.Round(curLon*100000) / 100000,
 			Bearing:        math.Round(bearing*10) / 10,
-			Progress:       math.Round(progress*100) / 100,
+			Progress:       math.Round(progress*1000) / 1000,
 			DelaySeconds:   delaySec,
 			DelayMinutes:   delayMin,
 			IsCancelled:    isCancelled,
+			IsStationary:   isStationary,
 			Status:         status,
 			StatusText:     statusText,
 			EstimatedSpeed: speedKmh,
-			LastUpdate:     now.Format("15:04:05"),
+			DepartureTime:  depTimeStr,
+			ArrivalTime:    arrTimeStr,
+			NextStopName:   nextStopName,
+			NextStopTime:   nextStopTime,
+			NextStopTrack:  nextStopTrack,
+			LastUpdate:     nowLabel,
 			Waypoints:      waypoints,
-		}
-
-		liveList = append(liveList, trainPos)
+			Stops:          allStops,
+		})
 	}
 
-	// Tri déterministe par numéro de train pour garantir une stabilité absolue entre rafraîchissements
 	sort.Slice(liveList, func(i, j int) bool {
 		return liveList[i].TrainNumber < liveList[j].TrainNumber
 	})
@@ -221,19 +602,10 @@ func (tt *TrainTracker) RefreshData() {
 		PunctualityRate: punctuality,
 		MaxDelayMinutes: maxDelay,
 		MedianDelaySec:  feed.RetardMedianS,
-		UpdatedAt:       now.Format("15:04:05"),
+		UpdatedAt:       nowLabel,
 	}
 
-	tt.mu.Lock()
-	tt.cachedTrains = liveList
-	tt.cachedStats = stats
-	tt.lastUpdate = now
-	tt.mu.Unlock()
-
-	// Diffusion instantanée vers tous les clients SSE connectés
-	tt.broadcastSSE(liveList, stats)
-
-	log.Printf("[Agent 2 & 3 - Tracker] %d trains en circulation calculés (Ponctualité: %.1f%%, %d à l'heure, %d retardés)", total, punctuality, onTime, delayed)
+	return liveList, stats
 }
 
 // SubscribeStream s'abonne aux diffusions temps réel de trains
@@ -316,15 +688,25 @@ func (tt *TrainTracker) GetLiveTrains(filterProduct string, limit int) []TrainLi
 	return result
 }
 
-// GetTrainByNumber recherche un train spécifique par son numéro
+// GetTrainByNumber recherche un train spécifique par son matricule exact ou couplé (insensible à la casse)
 func (tt *TrainTracker) GetTrainByNumber(num string) (TrainLivePosition, bool) {
 	tt.mu.RLock()
 	defer tt.mu.RUnlock()
 
-	cleanNum := strings.TrimSpace(num)
+	cleanNum := strings.ToUpper(strings.TrimSpace(num))
+	if cleanNum == "" {
+		return TrainLivePosition{}, false
+	}
 	for _, t := range tt.cachedTrains {
-		if t.TrainNumber == cleanNum {
+		if strings.ToUpper(t.TrainNumber) == cleanNum {
 			return t, true
+		}
+	}
+	for _, t := range tt.cachedTrains {
+		for _, part := range strings.Split(t.TrainNumber, "-") {
+			if strings.ToUpper(strings.TrimSpace(part)) == cleanNum {
+				return t, true
+			}
 		}
 	}
 	return TrainLivePosition{}, false
@@ -1346,14 +1728,3 @@ func calculateBearing(lat1, lon1, lat2, lon2 float64) float64 {
 	return math.Mod(bearingDeg+360.0, 360.0)
 }
 
-func formatMin(m int) string {
-	if m < 60 {
-		return time.Duration(m * int(time.Minute)).String()
-	}
-	h := m / 60
-	rem := m % 60
-	if rem == 0 {
-		return time.Duration(h * int(time.Hour)).String()
-	}
-	return (time.Duration(h*int(time.Hour)) + time.Duration(rem*int(time.Minute))).String()
-}
