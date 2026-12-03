@@ -47,8 +47,8 @@ func TestDynamicHTMLRendering(t *testing.T) {
 	if !strings.Contains(rr.Header().Get("Content-Security-Policy"), "https://api.trainnomade.fr") {
 		t.Errorf("CSP connect-src doit autoriser https://api.trainnomade.fr, obtenu %q", rr.Header().Get("Content-Security-Policy"))
 	}
-	if Version != "2.1.0-beta" {
-		t.Errorf("Version attendue 2.1.0-beta, obtenu %q", Version)
+	if Version != "2.1.1-beta" {
+		t.Errorf("Version attendue 2.1.1-beta, obtenu %q", Version)
 	}
 
 	body := rr.Body.String()

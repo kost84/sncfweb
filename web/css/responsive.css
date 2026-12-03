@@ -291,6 +291,13 @@
         overflow-y: auto;
     }
 
+    .map-legend-reopen-btn {
+        bottom: 48px;
+        left: 8px;
+        padding: 6px 10px;
+        font-size: 11px;
+    }
+
     .legend-main-toggle::after {
         content: ' \25BE';
     }

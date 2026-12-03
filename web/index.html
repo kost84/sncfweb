@@ -212,7 +212,10 @@
 
                 <!-- Légende de la carte -->
                 <div class="map-legend">
-                    <div class="legend-header">Types de trains</div>
+                    <div class="legend-top-row">
+                        <div class="legend-header">Types de trains</div>
+                        <button id="btnHideLegend" class="legend-hide-btn" type="button" aria-label="Masquer la légende" title="Masquer la légende">Masquer &times;</button>
+                    </div>
                     <div class="legend-item"><span class="badge-dot type-tgv"></span> TGV INOUI / OUIGO</div>
                     <div class="legend-item"><span class="badge-dot type-ter"></span> TER Régional</div>
                     <div class="legend-item"><span class="badge-dot type-intercites"></span> Intercités</div>
@@ -234,6 +237,10 @@
                     <div class="legend-item"><span class="rail-line-sample rail-regional"></span> Lignes régionales (TER)</div>
                     <div class="legend-item"><span class="rail-line-sample rail-secondary"></span> Périurbaines &amp; secondaires</div>
                 </div>
+                <button id="btnShowLegend" class="map-legend-reopen-btn" type="button" aria-label="Afficher la légende" title="Afficher la légende" hidden>
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                    <span>Légende</span>
+                </button>
 
                 <!-- Tiroir latéral pour détail du train sélectionné -->
                 <aside id="trainDetailsDrawer" class="train-drawer" aria-label="Détails du train sélectionné">

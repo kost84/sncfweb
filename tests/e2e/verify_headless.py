@@ -343,10 +343,16 @@ def main():
             const c1 = tg.getAttribute('aria-expanded') === 'false';
             tg.click();
             const c2 = tg.getAttribute('aria-expanded') === 'true';
-            return { isEsri, c1, c2 };
+
+            document.getElementById('btnHideLegend').click();
+            const legHidden = document.querySelector('.map-legend').classList.contains('legend-hidden') && !document.getElementById('btnShowLegend').hidden;
+            document.getElementById('btnShowLegend').click();
+            const legRestored = !document.querySelector('.map-legend').classList.contains('legend-hidden') && document.getElementById('btnShowLegend').hidden;
+            return { isEsri, c1, c2, legHidden, legRestored };
         })()""")
         assert sat_ok["isEsri"] and sat_ok["c1"] and sat_ok["c2"], f"Satellite / légende KO: {sat_ok}"
-        print("[E2E] OK Satellite Esri + Légende repliable")
+        assert sat_ok["legHidden"] and sat_ok["legRestored"], f"Masquage/réaffichage légende KO: {sat_ok}"
+        print("[E2E] OK Satellite Esri + Légende repliable & masquable/réaffichable")
 
         # Assertion 3b : Couleurs par type de train (défaut) + bascule État + Points gares régionales cliquables + 1 canvas overlay
         wait_js(cdp, "window.TrainMap && window.TrainMap.allStations && window.TrainMap.allStations.length > 2000 && window.TrainMap.visibleStationMarkers && window.TrainMap.visibleStationMarkers.size > 50", timeout=20, desc="Stations > 2000 et marqueurs gares visibles")

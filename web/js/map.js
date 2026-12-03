@@ -1435,11 +1435,59 @@ const TrainMap = {
         });
     },
 
-    // Légende des rails repliable (+ légende compacte repliée par défaut sur mobile <= 768px)
+    setLegendHidden(hidden, persist = true) {
+        const legend = document.querySelector('.map-legend');
+        const showBtn = document.getElementById('btnShowLegend');
+        const isHidden = !!hidden;
+        if (legend) {
+            legend.classList.toggle('legend-hidden', isHidden);
+            if (!isHidden) {
+                legend.classList.remove('legend-mobile-collapsed');
+                const mainHeader = legend.querySelector('.legend-main-toggle');
+                if (mainHeader) mainHeader.setAttribute('aria-expanded', 'true');
+            }
+        }
+        if (showBtn) {
+            showBtn.hidden = !isHidden;
+        }
+        if (persist) {
+            try {
+                localStorage.setItem('voieweb_legend_hidden', isHidden ? '1' : '0');
+            } catch (e) {
+                // Ignorer si stockage indisponible
+            }
+        }
+    },
+
+    // Légende des rails repliable + masquage/réaffichage complet (+ repli compact sur mobile <= 768px)
     initLegendToggle() {
         const legend = document.querySelector('.map-legend');
         if (!legend || legend.dataset.collapsible) return;
         legend.dataset.collapsible = '1';
+
+        const btnHide = document.getElementById('btnHideLegend');
+        const btnShow = document.getElementById('btnShowLegend');
+        if (btnHide) {
+            L.DomEvent.disableClickPropagation(btnHide);
+            btnHide.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.setLegendHidden(true);
+            });
+        }
+        if (btnShow) {
+            L.DomEvent.disableClickPropagation(btnShow);
+            L.DomEvent.disableScrollPropagation(btnShow);
+            btnShow.addEventListener('click', () => this.setLegendHidden(false));
+        }
+
+        try {
+            if (localStorage.getItem('voieweb_legend_hidden') === '1') {
+                this.setLegendHidden(true, false);
+            }
+        } catch (e) {
+            // Ignorer si stockage indisponible
+        }
+
         const headers = legend.querySelectorAll('.legend-header');
         const mainHeader = headers[0];
         const railHeader = headers.length > 1 ? headers[headers.length - 1] : headers[0];

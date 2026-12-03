@@ -83,6 +83,14 @@ test.describe('VOIE WEB E2E', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Space');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Masquer complètement la légende puis la faire réapparaître
+    await page.click('#btnHideLegend');
+    await expect(page.locator('.map-legend')).toBeHidden();
+    await expect(page.locator('#btnShowLegend')).toBeVisible();
+    await page.click('#btnShowLegend');
+    await expect(page.locator('.map-legend')).toBeVisible();
+    await expect(page.locator('#btnShowLegend')).toBeHidden();
   });
 
   test('code couleur trains par type, points gares régionales cliquables et 1 seul canvas overlay', async ({ page }) => {

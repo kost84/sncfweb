@@ -18,7 +18,7 @@ import (
 
 // Version est l'unique source de vérité du versioning des assets (?v=...) et de app_version.
 // Elle est injectée par le serveur dans index.html au rendu (voir addAssetVersion).
-const Version = "2.1.0-beta"
+const Version = "2.1.1-beta"
 
 const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; connect-src 'self' https://api.trainnomade.fr https://server.arcgisonline.com https://*.tiles.openrailwaymap.org; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
